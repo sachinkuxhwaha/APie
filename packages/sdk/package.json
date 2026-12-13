@@ -1,0 +1,21 @@
+{
+  "name": "apie-node",
+  "version": "1.0.0",
+  "description": "Lightweight API observability and deploy-regression SDK for Express (<0.01ms overhead)",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "files": [
+    "src/",
+    "README.md"
+  ],
+  "keywords": [
+    "observability",
+    "apm",
+    "express",
+    "monitoring",
+    "deploy-regression",
+    "apie"
+  ],
+  "license": "MIT"
+}
