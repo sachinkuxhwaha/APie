@@ -90,6 +90,29 @@ router.patch("/projects/:projectId/webhook", async (req, res) => {
   }
 });
 
+// 1c. Delete a project and cascade-delete all its captured telemetry events
+router.delete("/projects/:projectId", async (req, res) => {
+  try {
+    const { projectId } = req.params;
+
+    const project = await Project.findByIdAndDelete(projectId);
+    if (!project) {
+      return res.status(404).json({ error: "Project not found" });
+    }
+
+    const deletedEvents = await RequestEvent.deleteMany({ projectId });
+
+    res.status(200).json({
+      success: true,
+      deletedProjectId: projectId,
+      deletedEventsCount: deletedEvents.deletedCount || 0,
+    });
+  } catch (error) {
+    console.error("Delete project error:", error.message);
+    res.status(500).json({ error: "Failed to delete project" });
+  }
+});
+
 // 2. Screen 1: Overview Metrics & Release List
 router.get("/projects/:projectId/overview", async (req, res) => {
   try {
@@ -182,6 +205,10 @@ router.get("/projects/:projectId/endpoints", async (req, res) => {
     }
     if (status === "5xx") {
       recentLogs = recentLogs.filter((e) => e.statusCode >= 500);
+    } else if (status === "4xx") {
+      recentLogs = recentLogs.filter(
+        (e) => e.statusCode >= 400 && e.statusCode < 500,
+      );
     } else if (status === "2xx") {
       recentLogs = recentLogs.filter(
         (e) => e.statusCode >= 200 && e.statusCode < 300,

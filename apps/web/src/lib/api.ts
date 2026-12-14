@@ -103,6 +103,18 @@ export async function createProject(name: string) {
   return res.json();
 }
 
+export async function deleteProject(projectId: string) {
+  const res = await fetch(`${API_BASE}/projects/${projectId}`, {
+    method: "DELETE",
+  });
+  return res.json() as Promise<{
+    success: boolean;
+    deletedProjectId?: string;
+    deletedEventsCount?: number;
+    error?: string;
+  }>;
+}
+
 export async function updateProjectWebhook(
   projectId: string,
   webhookUrl: string,

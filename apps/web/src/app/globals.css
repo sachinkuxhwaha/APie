@@ -2,16 +2,316 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+    --sky: #0284c7;
+    --violet: #6d28d9;
+    --coral: #e11d48;
+
+    --ink: #0f172a;
+    --muted: #334155;
+    --line: #cbd5e1;
+    --paper: #f6f8fc;
+    --card-bg: rgba(255, 255, 255, 0.96);
+    --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px -12px rgba(15, 23, 42, 0.1);
+    --grid-line: rgba(124, 124, 242, 0.06);
+    --shimmer-a: #e2e8f0;
+    --shimmer-b: #f8fafc;
+    --scroll-thumb: #94a3b8;
+
+    --flow: linear-gradient(120deg, #0ea5f0 0%, #7c7cf2 55%, #ff6b73 100%);
+}
+
+html.dark {
+    --sky: #38bdf8;
+    --violet: #a78bfa;
+    --coral: #fb7185;
+
+    --ink: #f8fafc;
+    --muted: #cbd5e1;
+    --line: #263348;
+    --paper: #090d16;
+    --card-bg: rgba(15, 23, 42, 0.94);
+    --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 12px 32px -12px rgba(0, 0, 0, 0.75);
+    --grid-line: rgba(124, 124, 242, 0.06);
+    --shimmer-a: #1e293b;
+    --shimmer-b: #334155;
+    --scroll-thumb: #475569;
+}
+
 @layer base {
+    html {
+        scroll-behavior: smooth;
+        font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+
     body {
-        background-color: #f7f9fc;
-        color: #1e293b;
-        font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+        background-color: var(--paper);
+        background-image:
+            radial-gradient(900px 500px at 8% -10%, rgba(14, 165, 240, 0.12), transparent 60%),
+            radial-gradient(800px 500px at 100% 0%, rgba(255, 107, 115, 0.09), transparent 60%),
+            radial-gradient(700px 600px at 50% 110%, rgba(124, 124, 242, 0.1), transparent 60%);
+        background-attachment: fixed;
+        color: var(--ink);
+        font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
         -webkit-font-smoothing: antialiased;
+        transition: background-color 0.25s ease, color 0.2s ease;
+    }
+
+    html.dark body {
+        background-image:
+            radial-gradient(900px 500px at 8% -10%, rgba(14, 165, 240, 0.11), transparent 60%),
+            radial-gradient(800px 500px at 100% 0%, rgba(255, 107, 115, 0.07), transparent 60%),
+            radial-gradient(700px 600px at 50% 110%, rgba(124, 124, 242, 0.11), transparent 60%);
+    }
+
+    h1,
+    h2,
+    h3,
+    h4 {
+        font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+        letter-spacing: -0.02em;
+    }
+
+    ::selection {
+        background: rgba(124, 124, 242, 0.26);
     }
 }
 
-/* Clean light scrollbars */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background-image:
+        linear-gradient(var(--grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 15%, transparent 75%);
+    mask-image: radial-gradient(ellipse at 50% 0%, #000 15%, transparent 75%);
+}
+
+body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Ctext x='28' y='86' font-family='sans-serif' font-weight='700' font-size='32' fill='%237c7cf2' fill-opacity='0.07'%3E%CF%80%3C/text%3E%3Ctext x='132' y='186' font-family='sans-serif' font-weight='700' font-size='22' fill='%230ea5f0' fill-opacity='0.06'%3E%CF%80%3C/text%3E%3C/svg%3E");
+    background-size: 220px 220px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 10%, transparent 80%);
+    mask-image: radial-gradient(ellipse at 50% 30%, #000 10%, transparent 80%);
+    animation: pi-drift 90s linear infinite;
+}
+
+html::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    z-index: 60;
+    pointer-events: none;
+    background: var(--flow);
+    background-size: 200% 100%;
+    animation: flow 6s linear infinite;
+}
+
+@keyframes pi-drift {
+    to {
+        background-position: 220px 220px;
+    }
+}
+
+@keyframes flow {
+    to {
+        background-position: 200% 0;
+    }
+}
+
+@keyframes apie-ping {
+
+    75%,
+    100% {
+        transform: scale(2.6);
+        opacity: 0;
+    }
+}
+
+@keyframes apie-shimmer {
+    to {
+        background-position: -200% 0;
+    }
+}
+
+@layer components {
+
+    /* Card with corner brackets and a geometric π watermark */
+    .apie-card {
+        position: relative;
+        background: var(--card-bg);
+        -webkit-backdrop-filter: blur(10px);
+        backdrop-filter: blur(10px);
+        border: 1px solid var(--line);
+        border-radius: 1rem;
+        box-shadow: var(--card-shadow);
+        transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.25s ease;
+    }
+
+    .apie-card::before {
+        content: "";
+        position: absolute;
+        inset: -1px;
+        border-radius: inherit;
+        pointer-events: none;
+        opacity: 0.55;
+        transition: opacity 0.2s ease;
+        background:
+            linear-gradient(var(--sky), var(--sky)) top left / 14px 2px no-repeat,
+            linear-gradient(var(--sky), var(--sky)) top left / 2px 14px no-repeat,
+            linear-gradient(var(--coral), var(--coral)) bottom right / 14px 2px no-repeat,
+            linear-gradient(var(--coral), var(--coral)) bottom right / 2px 14px no-repeat;
+    }
+
+    .apie-card::after {
+        content: "π";
+        position: absolute;
+        top: 8px;
+        right: 14px;
+        font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+        font-size: 1.4rem;
+        line-height: 1;
+        font-weight: 700;
+        pointer-events: none;
+        opacity: 0.14;
+        transition: opacity 0.2s ease;
+        background: var(--flow);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+    }
+
+    .apie-card:hover {
+        transform: translateY(-1px);
+        border-color: rgba(14, 165, 240, 0.4);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 32px -14px rgba(14, 165, 240, 0.28);
+    }
+
+    .apie-card:hover::before {
+        opacity: 1;
+    }
+
+    .apie-card:hover::after {
+        opacity: 0.32;
+    }
+
+    /* Clean, straight JetBrains Mono system label */
+    .apie-label {
+        font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--muted);
+    }
+
+    .apie-label::before {
+        content: "▸ ";
+        color: var(--sky);
+    }
+
+    /* Clean Inter tabular KPI numbers */
+    .apie-metric {
+        font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+    }
+
+    .apie-gradient-text {
+        background: var(--flow);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+    }
+
+    /* Primary button with a light sweep on hover */
+    .apie-btn {
+        position: relative;
+        overflow: hidden;
+        color: #fff;
+        background-image: var(--flow);
+        box-shadow: 0 6px 18px -8px rgba(124, 124, 242, 0.6);
+    }
+
+    .apie-btn::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.45) 50%, transparent 70%);
+        transform: translateX(-120%);
+    }
+
+    .apie-btn:hover::after {
+        transform: translateX(120%);
+        transition: transform 0.7s ease;
+    }
+
+    .apie-btn:disabled {
+        cursor: not-allowed;
+    }
+
+    /* "Live" status dot with a soft ping */
+    .apie-live-dot {
+        position: relative;
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 9999px;
+        background: var(--sky);
+    }
+
+    .apie-live-dot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background: var(--sky);
+        animation: apie-ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+
+    /* Loading shimmer */
+    .apie-shimmer {
+        background: linear-gradient(90deg, var(--shimmer-a) 25%, var(--shimmer-b) 50%, var(--shimmer-a) 75%);
+        background-size: 200% 100%;
+        animation: apie-shimmer 1.4s linear infinite;
+        border-radius: 0.5rem;
+    }
+}
+
+code,
+kbd,
+pre {
+    font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+select:focus,
+input:focus,
+textarea:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(14, 165, 240, 0.18);
+}
+
+button {
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+}
+
+button:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
 ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -22,10 +322,25 @@
 }
 
 ::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
+    background: var(--scroll-thumb);
     border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8;
+    background: var(--violet);
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    body::after,
+    html::before,
+    .apie-live-dot::after,
+    .apie-shimmer {
+        animation: none;
+    }
+
+    .apie-card,
+    button {
+        transition: none;
+    }
 }

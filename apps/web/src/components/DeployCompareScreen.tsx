@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   GitCompare,
   AlertOctagon,
   CheckCircle2,
   ArrowRight,
+  ArrowLeftRight,
   Bell,
   Send,
   Loader2,
@@ -18,12 +19,74 @@ import {
   fetchDeployComparison,
   updateProjectWebhook,
 } from "@/lib/api";
+import { CustomSelect } from "@/components/CustomSelect";
 
 interface DeployCompareScreenProps {
   projectId: string;
   releases: string[];
   currentWebhookUrl: string | null;
   onWebhookUpdated: (url: string) => void;
+}
+
+function ReleaseSelect({
+  label,
+  value,
+  onChange,
+  releases,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  releases: string[];
+}) {
+  const options = useMemo(
+    () => releases.map((r) => ({ value: r, label: r })),
+    [releases],
+  );
+
+  return (
+    <div>
+      <label className="apie-label block mb-1.5">{label}</label>
+      <CustomSelect
+        value={value}
+        onChange={onChange}
+        options={options}
+        placeholder="Select release"
+        buttonClassName="font-mono font-semibold"
+        className="min-w-[8.5rem]"
+      />
+    </div>
+  );
+}
+
+function LatencyBar({
+  label,
+  value,
+  max,
+  fill,
+}: {
+  label: string;
+  value: number | null;
+  max: number;
+  fill: string;
+}) {
+  const width = value === null ? 0 : Math.max((value / max) * 100, 3);
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className="w-12 shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+        {label}
+      </span>
+      <div className="flex-1 h-2 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all duration-700 ${fill}`}
+          style={{ width: `${width}%` }}
+        />
+      </div>
+      <span className="w-16 shrink-0 text-right font-mono text-xs font-semibold text-slate-800 dark:text-slate-100">
+        {value === null ? "—" : `${value}ms`}
+      </span>
+    </div>
+  );
 }
 
 export function DeployCompareScreen({
@@ -43,7 +106,6 @@ export function DeployCompareScreen({
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [webhookStatus, setWebhookStatus] = useState<string | null>(null);
 
-  // Auto-select oldest as baseline and newest as target when releases load
   useEffect(() => {
     if (releases.length >= 2) {
       const sorted = [...releases].sort();
@@ -110,93 +172,84 @@ export function DeployCompareScreen({
     }
   };
 
+  const swapReleases = () => {
+    setBaseline(target);
+    setTarget(baseline);
+  };
+
   const isRegressed = comparison?.summary?.verdict === "REGRESSION_DETECTED";
+  const improvedCount =
+    comparison?.comparisons.filter((c) => c.status === "improved").length ?? 0;
 
   return (
     <div className="space-y-6">
-      {/* Top Release Diff Selector Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="w-9 h-9 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
+      {/* Release selector */}
+      <div className="apie-card overflow-visible p-5 flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div className="flex items-end gap-3 flex-wrap">
+          <div className="w-9 h-9 rounded-xl bg-apie-soft dark:bg-apie-soft-dark text-violet-600 dark:text-violet-300 border border-violet-200/60 dark:border-violet-500/30 flex items-center justify-center shrink-0">
             <GitCompare className="w-4 h-4" />
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <div>
-              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Baseline Release
-              </label>
-              <select
-                value={baseline}
-                onChange={(e) => setBaseline(e.target.value)}
-                className="mt-0.5 text-xs font-mono font-semibold bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:border-sky-400"
-              >
-                {releases.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <ReleaseSelect
+            label="Baseline release"
+            value={baseline}
+            onChange={setBaseline}
+            releases={releases}
+          />
 
-            <ArrowRight className="w-4 h-4 text-slate-400 mt-4" />
-
-            <div>
-              <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Target Deploy
-              </label>
-              <select
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                className="mt-0.5 text-xs font-mono font-semibold bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:border-violet-400"
-              >
-                {releases.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5">
           <button
-            onClick={() => runComparison(true)}
-            disabled={notifying || !baseline || !target}
-            className="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl text-white bg-apie-gradient hover:opacity-95 transition-opacity shadow-sm disabled:opacity-50"
+            type="button"
+            onClick={swapReleases}
+            title="Swap baseline and target"
+            className="mb-0.5 p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-400"
           >
-            {notifying ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Send className="w-3.5 h-3.5" />
-            )}
-            Test & Send Regression Alert
+            <ArrowLeftRight className="w-4 h-4" />
           </button>
+
+          <ReleaseSelect
+            label="Target deploy"
+            value={target}
+            onChange={setTarget}
+            releases={releases}
+          />
         </div>
+
+        <button
+          type="button"
+          onClick={() => runComparison(true)}
+          disabled={notifying || !baseline || !target}
+          className="apie-btn inline-flex items-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl disabled:opacity-50"
+        >
+          {notifying ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Send className="w-3.5 h-3.5" />
+          )}
+          Test &amp; Send Regression Alert
+        </button>
       </div>
 
-      {/* Verdict Banner: "Did my last deploy break anything?" */}
+      {/* Verdict: "Did my last deploy break anything?" */}
       {loading ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
+        <div className="apie-card p-10 flex items-center justify-center gap-2.5">
           <Loader2 className="w-4 h-4 animate-spin text-sky-500" />
-          Comparing endpoint percentiles across releases...
+          <span className="apie-label">Comparing endpoint percentiles</span>
         </div>
       ) : comparison ? (
         <>
           <div
-            className={`rounded-2xl border p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+            className={`apie-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
               isRegressed
-                ? "bg-rose-50/70 border-rose-200"
-                : "bg-emerald-50/70 border-emerald-200"
+                ? "bg-rose-50/85 dark:bg-rose-950/35 border-rose-200 dark:border-rose-500/40"
+                : "bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-500/40"
             }`}
           >
             <div className="flex items-start gap-3.5">
               <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                   isRegressed
-                    ? "bg-rose-100 text-rose-600"
-                    : "bg-emerald-100 text-emerald-600"
+                    ? "bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400"
+                    : "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                 }`}
               >
                 {isRegressed ? (
@@ -206,20 +259,22 @@ export function DeployCompareScreen({
                 )}
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2
-                    className={`text-base font-bold ${
-                      isRegressed ? "text-rose-900" : "text-emerald-900"
-                    }`}
-                  >
-                    {isRegressed
-                      ? `Regression Detected in ${comparison.target}`
-                      : `Deploy ${comparison.target} Looks Healthy`}
-                  </h2>
-                </div>
+                <h2
+                  className={`text-lg font-bold ${
+                    isRegressed
+                      ? "text-rose-950 dark:text-rose-200"
+                      : "text-emerald-950 dark:text-emerald-200"
+                  }`}
+                >
+                  {isRegressed
+                    ? `Regression detected in ${comparison.target}`
+                    : `Deploy ${comparison.target} looks healthy`}
+                </h2>
                 <p
                   className={`text-xs mt-1 ${
-                    isRegressed ? "text-rose-700" : "text-emerald-700"
+                    isRegressed
+                      ? "text-rose-800 dark:text-rose-300"
+                      : "text-emerald-800 dark:text-emerald-300"
                   }`}
                 >
                   {isRegressed
@@ -230,115 +285,169 @@ export function DeployCompareScreen({
             </div>
 
             <span
-              className={`self-start sm:self-center text-xs font-mono font-bold px-3 py-1 rounded-full border ${
+              className={`self-start sm:self-center font-mono text-xs font-bold px-3 py-1 rounded-full bg-white dark:bg-slate-900 border ${
                 isRegressed
-                  ? "bg-white text-rose-700 border-rose-200"
-                  : "bg-white text-emerald-700 border-emerald-200"
+                  ? "text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/40"
+                  : "text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40"
               }`}
             >
               {comparison.baseline} → {comparison.target}
             </span>
           </div>
 
-          {/* Route-by-Route Diff Cards */}
+          {/* Quick summary counters */}
+          <div className="grid grid-cols-3 gap-4">
+            {[
+              {
+                label: "Compared",
+                value: comparison.summary.totalRoutesCompared,
+                tone: "text-slate-900 dark:text-slate-100",
+              },
+              {
+                label: "Regressed",
+                value: comparison.summary.regressedRoutes,
+                tone:
+                  comparison.summary.regressedRoutes > 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-slate-900 dark:text-slate-100",
+              },
+              {
+                label: "Improved",
+                value: improvedCount,
+                tone:
+                  improvedCount > 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-slate-900 dark:text-slate-100",
+              },
+            ].map((stat) => (
+              <div key={stat.label} className="apie-card px-5 py-4">
+                <div className="apie-label">{stat.label}</div>
+                <div className={`apie-metric text-2xl mt-1 ${stat.tone}`}>
+                  {stat.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Route-by-route diff cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {comparison.comparisons.map((item) => {
               const regressed = item.status === "regressed";
               const improved = item.status === "improved";
+              const maxP95 = Math.max(
+                item.baseline ? item.baseline.p95 : 0,
+                item.target.p95,
+                1,
+              );
+              const targetFill = regressed
+                ? "bg-rose-400"
+                : improved
+                  ? "bg-emerald-400"
+                  : "bg-apie-gradient";
 
               return (
                 <div
                   key={item.route}
-                  className={`bg-white rounded-2xl border p-5 shadow-sm space-y-4 ${
+                  className={`apie-card p-5 space-y-4 ${
                     regressed
-                      ? "border-rose-300 ring-1 ring-rose-100"
-                      : "border-slate-200/80"
+                      ? "border-rose-300 dark:border-rose-500/50 ring-1 ring-rose-100 dark:ring-rose-500/20"
+                      : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-bold text-slate-800">
+                  <div className="flex items-center justify-between gap-2 pr-6">
+                    <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100 break-all">
                       {item.route}
                     </span>
                     <span
-                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full capitalize ${
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full capitalize shrink-0 ${
                         regressed
-                          ? "bg-rose-50 text-rose-700 border border-rose-200"
+                          ? "bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30"
                           : improved
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-sky-50 text-sky-700 border border-sky-200"
+                            ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30"
+                            : "bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30"
                       }`}
                     >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          regressed
+                            ? "bg-rose-500"
+                            : improved
+                              ? "bg-emerald-500"
+                              : "bg-sky-500"
+                        }`}
+                      />
                       {item.status}
                     </span>
                   </div>
 
-                  {/* Side-by-side P95 & Error Rate Metrics */}
-                  <div className="grid grid-cols-2 gap-3 bg-slate-50/80 rounded-xl p-3 border border-slate-100">
+                  <div className="bg-slate-50/80 dark:bg-slate-900/65 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-800 space-y-4">
                     <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        P95 Latency
-                      </span>
-                      <div className="flex items-center gap-1.5 mt-1 font-mono text-xs">
-                        <span className="text-slate-500">
-                          {item.baseline ? `${item.baseline.p95}ms` : "—"}
-                        </span>
-                        <ArrowRight className="w-3 h-3 text-slate-400" />
-                        <span className="font-bold text-slate-800">
-                          {item.target.p95}ms
-                        </span>
+                      <div className="flex items-center justify-between">
+                        <span className="apie-label">P95 latency</span>
+                        {item.baseline && item.p95DiffMs !== 0 && (
+                          <span
+                            className={`inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold ${
+                              item.p95DiffMs > 0
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            }`}
+                          >
+                            {item.p95DiffMs > 0 ? (
+                              <TrendingUp className="w-3 h-3" />
+                            ) : (
+                              <TrendingDown className="w-3 h-3" />
+                            )}
+                            {item.p95DiffMs > 0
+                              ? `+${item.p95DiffMs}ms`
+                              : `${item.p95DiffMs}ms`}
+                          </span>
+                        )}
                       </div>
-                      {item.baseline && item.p95DiffMs !== 0 && (
-                        <span
-                          className={`inline-flex items-center gap-0.5 text-[11px] font-medium mt-1 ${
-                            item.p95DiffMs > 0
-                              ? "text-rose-600"
-                              : "text-emerald-600"
-                          }`}
-                        >
-                          {item.p95DiffMs > 0 ? (
-                            <TrendingUp className="w-3 h-3" />
-                          ) : (
-                            <TrendingDown className="w-3 h-3" />
-                          )}
-                          {item.p95DiffMs > 0
-                            ? `+${item.p95DiffMs}ms`
-                            : `${item.p95DiffMs}ms`}
-                        </span>
-                      )}
+                      <div className="mt-2 space-y-1.5">
+                        <LatencyBar
+                          label="base"
+                          value={item.baseline ? item.baseline.p95 : null}
+                          max={maxP95}
+                          fill="bg-slate-400 dark:bg-slate-600"
+                        />
+                        <LatencyBar
+                          label="target"
+                          value={item.target.p95}
+                          max={maxP95}
+                          fill={targetFill}
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        5xx Error Rate
-                      </span>
-                      <div className="flex items-center gap-1.5 mt-1 font-mono text-xs">
-                        <span className="text-slate-500">
+                    <div className="flex items-center justify-between">
+                      <span className="apie-label">5xx error rate</span>
+                      <div className="flex items-center gap-1.5 font-mono text-xs">
+                        <span className="text-slate-600 dark:text-slate-300">
                           {item.baseline ? `${item.baseline.errorRate}%` : "—"}
                         </span>
-                        <ArrowRight className="w-3 h-3 text-slate-400" />
-                        <span className="font-bold text-slate-800">
+                        <ArrowRight className="w-3 h-3 text-slate-500" />
+                        <span className="font-bold text-slate-900 dark:text-slate-100">
                           {item.target.errorRate}%
                         </span>
+                        {item.errorRateDiff !== 0 && (
+                          <span
+                            className={`text-[11px] font-semibold ml-1 ${
+                              item.errorRateDiff > 0
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            }`}
+                          >
+                            {item.errorRateDiff > 0
+                              ? `+${item.errorRateDiff}%`
+                              : `${item.errorRateDiff}%`}
+                          </span>
+                        )}
                       </div>
-                      {item.errorRateDiff !== 0 && (
-                        <span
-                          className={`inline-block text-[11px] font-medium mt-1 ${
-                            item.errorRateDiff > 0
-                              ? "text-rose-600"
-                              : "text-emerald-600"
-                          }`}
-                        >
-                          {item.errorRateDiff > 0
-                            ? `+${item.errorRateDiff}%`
-                            : `${item.errorRateDiff}%`}
-                        </span>
-                      )}
                     </div>
                   </div>
 
-                  {/* Reasons */}
                   {item.reasons.length > 0 && (
-                    <ul className="space-y-1 text-xs text-rose-700 bg-rose-50/60 rounded-lg px-3 py-2 border border-rose-100">
+                    <ul className="space-y-1 text-xs text-rose-800 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-500/10 rounded-lg px-3 py-2 border border-rose-200/80 dark:border-rose-500/25">
                       {item.reasons.map((reason, idx) => (
                         <li key={idx}>• {reason}</li>
                       ))}
@@ -350,28 +459,34 @@ export function DeployCompareScreen({
           </div>
         </>
       ) : (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-10 text-center text-sm text-slate-500">
-          Tag requests with at least two release versions (e.g.,{" "}
-          <code>v1.0.0</code> and <code>v1.0.1</code>) to compare deploy health.
+        <div className="apie-card border-dashed p-10 text-center">
+          <div className="apie-gradient-text font-display text-4xl font-bold mb-2">
+            π
+          </div>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Tag requests with at least two release versions (e.g.,{" "}
+            <code>v1.0.0</code> and <code>v1.0.1</code>) to compare deploy
+            health.
+          </p>
         </div>
       )}
 
-      {/* Webhook Alert Configuration Card */}
+      {/* Webhook alert settings */}
       <form
         onSubmit={handleSaveWebhook}
-        className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        className="apie-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
       >
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/60 dark:border-sky-500/30 flex items-center justify-center shrink-0">
             <Bell className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-              Discord / Slack Regression Webhook
+            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              Discord / Slack regression webhook
               <Sparkles className="w-3 h-3 text-violet-500" />
             </h3>
-            <p className="text-[11px] text-slate-400">
-              Automatically posts a rich alert card when a deploy regresses
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Automatically posts an alert when a deploy regresses
             </p>
           </div>
         </div>
@@ -382,12 +497,12 @@ export function DeployCompareScreen({
             placeholder="https://discord.com/api/webhooks/..."
             value={webhookInput}
             onChange={(e) => setWebhookInput(e.target.value)}
-            className="flex-1 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+            className="flex-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 hover:border-sky-400 focus:outline-none focus:border-sky-400"
           />
           <button
             type="submit"
             disabled={savingWebhook}
-            className="text-xs font-semibold px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white transition-colors shrink-0"
+            className="text-xs font-semibold px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white shrink-0 disabled:opacity-60"
           >
             {savingWebhook ? "Saving..." : "Save"}
           </button>
@@ -395,7 +510,8 @@ export function DeployCompareScreen({
       </form>
 
       {webhookStatus && (
-        <div className="text-xs font-medium text-sky-700 bg-sky-50 border border-sky-200 rounded-xl px-4 py-2.5">
+        <div className="inline-flex items-center gap-2 text-xs font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 rounded-xl px-4 py-2.5">
+          <span className="apie-live-dot" />
           {webhookStatus}
         </div>
       )}
