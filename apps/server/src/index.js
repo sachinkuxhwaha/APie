@@ -5,7 +5,11 @@ import crypto from "crypto";
 import { z } from "zod";
 import { connectDB } from "./db.js";
 import Project from "./models/Project.js";
+import Team from "./models/Team.js";
 import RequestEvent from "./models/RequestEvent.js";
+import { resolveIdentity } from "./middleware/auth.js";
+import authRoutes from "./routes/auth.js";
+import teamRoutes from "./routes/teams.js";
 import analyticsRoutes from "./routes/analytics.js";
 
 dotenv.config();
@@ -42,11 +46,18 @@ app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok", service: "apie-ingestion" });
 });
 
-// Create a new project
+// Resolve optional Bearer JWT or x-guest-token across all /api/v1 dashboard routes
+app.use("/api/v1", resolveIdentity);
+
+// Auth & Team Workspace Management Routes
+app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/teams", teamRoutes);
+
+// Create a new project (Personal, Team, or Guest Sandbox)
 app.post("/api/v1/projects", async (req, res) => {
   try {
-    const { name, webhookUrl } = req.body;
-    if (!name || typeof name !== "string") {
+    const { name, webhookUrl, teamId } = req.body;
+    if (!name || typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ error: "Project name is required" });
     }
 
@@ -54,12 +65,48 @@ app.post("/api/v1/projects", async (req, res) => {
     const apiKeyHash = hashApiKey(rawApiKey);
     const keyPrefix = rawApiKey.slice(0, 11) + "...";
 
-    const project = await Project.create({
+    const projectDoc = {
       name: name.trim(),
       apiKeyHash,
       keyPrefix,
       webhookUrl: webhookUrl || null,
-    });
+      ownerId: null,
+      teamId: null,
+      guestToken: null,
+      expiresAt: null,
+    };
+
+    if (req.user) {
+      projectDoc.ownerId = req.user._id;
+
+      if (teamId) {
+        const team = await Team.findById(teamId).lean();
+        if (!team) {
+          return res.status(404).json({ error: "Team workspace not found" });
+        }
+        const isMember =
+          String(team.ownerId) === String(req.user._id) ||
+          team.members.some((m) => String(m.userId) === String(req.user._id));
+
+        if (!isMember) {
+          return res
+            .status(403)
+            .json({ error: "You do not belong to this team workspace" });
+        }
+        projectDoc.teamId = team._id;
+      }
+    } else {
+      if (!req.guestToken) {
+        return res.status(400).json({
+          error: "Missing guest session token. Please refresh and try again.",
+        });
+      }
+      projectDoc.guestToken = req.guestToken;
+      // Guest sandbox services auto-expire after 24 hours unless claimed by signing up
+      projectDoc.expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    }
+
+    const project = await Project.create(projectDoc);
 
     res.status(201).json({
       success: true,
@@ -68,6 +115,8 @@ app.post("/api/v1/projects", async (req, res) => {
         name: project.name,
         apiKey: rawApiKey,
         keyPrefix: project.keyPrefix,
+        teamId: project.teamId,
+        isGuest: !req.user,
         createdAt: project.createdAt,
       },
     });
@@ -77,7 +126,7 @@ app.post("/api/v1/projects", async (req, res) => {
   }
 });
 
-// Batch Telemetry Ingestion
+// Batch Telemetry Ingestion (Authenticated via x-api-key from Express SDK)
 app.post("/api/v1/telemetry", async (req, res) => {
   try {
     const rawApiKey = req.headers["x-api-key"];

@@ -1,6 +1,8 @@
 import express from "express";
 import Project from "../models/Project.js";
+import Team from "../models/Team.js";
 import RequestEvent from "../models/RequestEvent.js";
+import { findAccessibleProject } from "../middleware/auth.js";
 import {
   computeLatencyPercentiles,
   evaluateRegression,
@@ -55,51 +57,135 @@ function groupEventsByRoute(events) {
   return results;
 }
 
-// 1. List all projects
+// 1. List projects scoped to current workspace (Personal, Team, or Guest Sandbox)
 router.get("/projects", async (req, res) => {
   try {
-    const projects = await Project.find()
-      .select("_id name keyPrefix webhookUrl createdAt")
-      .sort({ createdAt: -1 });
+    const { teamId } = req.query;
 
-    res.status(200).json({ success: true, projects });
+    // Case A: Authenticated User
+    if (req.user) {
+      if (teamId && teamId !== "personal") {
+        const team = await Team.findById(teamId).lean();
+        if (!team) {
+          return res.status(404).json({ error: "Team not found" });
+        }
+        const isMember =
+          String(team.ownerId) === String(req.user._id) ||
+          team.members.some((m) => String(m.userId) === String(req.user._id));
+
+        if (!isMember) {
+          return res.status(403).json({ error: "Access denied to team" });
+        }
+
+        const myRole =
+          String(team.ownerId) === String(req.user._id)
+            ? "leader"
+            : team.members.find(
+                (m) => String(m.userId) === String(req.user._id),
+              )?.role || "member";
+
+        const projects = await Project.find({ teamId: team._id })
+          .select("_id name keyPrefix webhookUrl teamId ownerId createdAt")
+          .sort({ createdAt: -1 })
+          .lean();
+
+        return res.status(200).json({
+          success: true,
+          projects: projects.map((p) => ({ ...p, role: myRole })),
+        });
+      }
+
+      // Personal workspace projects
+      const projects = await Project.find({
+        ownerId: req.user._id,
+        teamId: null,
+      })
+        .select("_id name keyPrefix webhookUrl teamId ownerId createdAt")
+        .sort({ createdAt: -1 })
+        .lean();
+
+      return res.status(200).json({
+        success: true,
+        projects: projects.map((p) => ({ ...p, role: "leader" })),
+      });
+    }
+
+    // Case B: Guest Sandbox Mode (strictly isolated to browser's x-guest-token)
+    if (req.guestToken) {
+      const projects = await Project.find({
+        guestToken: req.guestToken,
+        ownerId: null,
+        teamId: null,
+      })
+        .select("_id name keyPrefix webhookUrl expiresAt createdAt")
+        .sort({ createdAt: -1 })
+        .lean();
+
+      return res.status(200).json({
+        success: true,
+        projects: projects.map((p) => ({
+          ...p,
+          role: "leader",
+          isGuest: true,
+        })),
+      });
+    }
+
+    return res.status(200).json({ success: true, projects: [] });
   } catch (error) {
+    console.error("Fetch projects error:", error.message);
     res.status(500).json({ error: "Failed to fetch projects" });
   }
 });
 
-// 1b. Save Discord/Slack Webhook URL for a project
+// 1b. Save Discord/Slack Webhook URL (Team Leader / Owner only)
 router.patch("/projects/:projectId/webhook", async (req, res) => {
   try {
     const { projectId } = req.params;
     const { webhookUrl } = req.body;
 
-    const project = await Project.findByIdAndUpdate(
+    const { project, role } = await findAccessibleProject(projectId, req);
+    if (!project) {
+      return res
+        .status(404)
+        .json({ error: "Project not found or access denied" });
+    }
+    if (role !== "leader") {
+      return res.status(403).json({
+        error: "Only the Team Leader can update regression webhooks",
+      });
+    }
+
+    const updated = await Project.findByIdAndUpdate(
       projectId,
       { webhookUrl: webhookUrl || null },
       { new: true },
     ).select("_id name webhookUrl");
 
-    if (!project) {
-      return res.status(404).json({ error: "Project not found" });
-    }
-
-    res.status(200).json({ success: true, project });
+    res.status(200).json({ success: true, project: updated });
   } catch (error) {
     res.status(500).json({ error: "Failed to update webhook URL" });
   }
 });
 
-// 1c. Delete a project and cascade-delete all its captured telemetry events
+// 1c. Delete a project and cascade-delete all captured telemetry (Team Leader / Owner only)
 router.delete("/projects/:projectId", async (req, res) => {
   try {
     const { projectId } = req.params;
 
-    const project = await Project.findByIdAndDelete(projectId);
+    const { project, role } = await findAccessibleProject(projectId, req);
     if (!project) {
-      return res.status(404).json({ error: "Project not found" });
+      return res
+        .status(404)
+        .json({ error: "Project not found or access denied" });
+    }
+    if (role !== "leader") {
+      return res.status(403).json({
+        error: "Only the Team Leader can delete this service",
+      });
     }
 
+    await Project.findByIdAndDelete(projectId);
     const deletedEvents = await RequestEvent.deleteMany({ projectId });
 
     res.status(200).json({
@@ -118,6 +204,13 @@ router.get("/projects/:projectId/overview", async (req, res) => {
   try {
     const { projectId } = req.params;
     const { release } = req.query;
+
+    const { project } = await findAccessibleProject(projectId, req);
+    if (!project) {
+      return res
+        .status(404)
+        .json({ error: "Project not found or access denied" });
+    }
 
     const filter = { projectId };
     if (release && release !== "all") {
@@ -160,6 +253,13 @@ router.get("/projects/:projectId/endpoints", async (req, res) => {
   try {
     const { projectId } = req.params;
     const { release, method, status } = req.query;
+
+    const { project } = await findAccessibleProject(projectId, req);
+    if (!project) {
+      return res
+        .status(404)
+        .json({ error: "Project not found or access denied" });
+    }
 
     const filter = { projectId };
     if (release && release !== "all") filter.release = release;
@@ -239,15 +339,17 @@ router.get("/projects/:projectId/compare", async (req, res) => {
       });
     }
 
-    const [project, baselineEvents, targetEvents] = await Promise.all([
-      Project.findById(projectId).lean(),
+    const { project } = await findAccessibleProject(projectId, req);
+    if (!project) {
+      return res
+        .status(404)
+        .json({ error: "Project not found or access denied" });
+    }
+
+    const [baselineEvents, targetEvents] = await Promise.all([
       RequestEvent.find({ projectId, release: baseline }).lean(),
       RequestEvent.find({ projectId, release: target }).lean(),
     ]);
-
-    if (!project) {
-      return res.status(404).json({ error: "Project not found" });
-    }
 
     const baselineMap = groupEventsByRoute(baselineEvents);
     const targetMap = groupEventsByRoute(targetEvents);
@@ -278,7 +380,6 @@ router.get("/projects/:projectId/compare", async (req, res) => {
       }
     }
 
-    // Optional: send webhook notification when notify=true and regressions exist
     let webhookResult = null;
     if (notify === "true" && regressedRoutes.length > 0) {
       webhookResult = await sendRegressionWebhook({
@@ -315,6 +416,13 @@ router.post(
     try {
       const { projectId, fingerprint } = req.params;
 
+      const { project } = await findAccessibleProject(projectId, req);
+      if (!project) {
+        return res
+          .status(404)
+          .json({ error: "Project not found or access denied" });
+      }
+
       const sampleEvents = await RequestEvent.find({
         projectId,
         errorFingerprint: fingerprint,
@@ -339,7 +447,6 @@ router.post(
         process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1";
       const model = process.env.LLM_MODEL || "openai/gpt-oss-20b";
 
-      // Fallback structured analysis if no LLM_API_KEY is set yet
       if (!apiKey) {
         return res.status(200).json({
           success: true,
