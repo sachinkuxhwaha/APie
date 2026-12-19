@@ -8,7 +8,7 @@ import { normalizeRoute, createErrorFingerprint } from "./utils.js";
 export function apieMiddleware({
   apiKey,
   release = process.env.APIE_RELEASE || process.env.GIT_SHA || "v1.0.0",
-  apiUrl = "http://localhost:4000/api/v1/telemetry",
+  apiUrl = "https://apie-v0oo.onrender.com/api/v1/telemetry",
   batchSize = 10,
   flushIntervalMs = 3000,
 } = {}) {

@@ -42,6 +42,10 @@ const telemetryBatchSchema = z.object({
     .max(500),
 });
 
+app.get("/", (req, res) => {
+  res.json({ status: "ok", service: "APie API", docs: "/api/v1" });
+});
+
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok", service: "apie-ingestion" });
 });

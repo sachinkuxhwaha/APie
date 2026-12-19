@@ -151,7 +151,7 @@ app.use(
   apieMiddleware({
     apiKey: process.env.APIE_KEY, // ${keyPrefix || "apie_live_..."}
     release: process.env.GIT_SHA || "v1.0.0",
-    apiUrl: "http://localhost:4000/api/v1/telemetry",
+    apiUrl: "https://apie-v0oo.onrender.com/api/v1/telemetry",
     flushIntervalMs: 2000,
   })
 );
@@ -163,7 +163,7 @@ app.get("/api/orders/:id", (req, res) => {
 app.use(apieErrorHandler);
 app.listen(5000);`;
 
-  const ciCompareCmd = `curl -X GET "http://localhost:4000/api/v1/projects/<PROJECT_ID>/compare?baseline=v1.0.0&target=v1.0.1&notify=true" \\
+  const ciCompareCmd = `curl -X GET "https://apie-v0oo.onrender.com/api/v1/projects/<PROJECT_ID>/compare?baseline=v1.0.0&target=v1.0.1&notify=true" \\
   -H "Authorization: Bearer <YOUR_JWT_TOKEN>"`;
 
   return (

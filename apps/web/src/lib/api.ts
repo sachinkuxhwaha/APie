@@ -1,5 +1,6 @@
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
+  process.env.NEXT_PUBLIC_API_URL ||
+  "https://apie-v0oo.onrender.com/api/v1/telemetry";
 
 const AUTH_TOKEN_KEY = "apie_auth_token";
 const GUEST_TOKEN_KEY = "apie_guest_token";

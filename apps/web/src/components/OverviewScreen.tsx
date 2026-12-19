@@ -141,7 +141,7 @@ const app = express();
 app.use(apieMiddleware({
   apiKey: process.env.APIE_KEY, // ${keyPrefix || "apie_..."}
   release: process.env.GIT_SHA || "v1.0.1",
-  apiUrl: "http://localhost:4000/api/v1/telemetry",
+  apiUrl: "https://apie-v0oo.onrender.com/api/v1/telemetry",
 }));
 
 // ... your routes ...
