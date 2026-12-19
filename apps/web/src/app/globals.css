@@ -97,7 +97,7 @@ body::after {
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Ctext x='28' y='86' font-family='sans-serif' font-weight='700' font-size='32' fill='%237c7cf2' fill-opacity='0.07'%3E%CF%80%3C/text%3E%3Ctext x='132' y='186' font-family='sans-serif' font-weight='700' font-size='22' fill='%230ea5f0' fill-opacity='0.06'%3E%CF%80%3C/text%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' fill='none'%3E%3Cg transform='translate(28,56)' stroke='%237c7cf2' stroke-opacity='0.07' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.21 15.89A10 10 0 1 1 8 2.83'/%3E%3Cpath d='M22 12A10 10 0 0 0 12 2v10z'/%3E%3C/g%3E%3Cg transform='translate(132,156) scale(0.75)' stroke='%230ea5f0' stroke-opacity='0.06' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.21 15.89A10 10 0 1 1 8 2.83'/%3E%3Cpath d='M22 12A10 10 0 0 0 12 2v10z'/%3E%3C/g%3E%3C/svg%3E");
     background-size: 220px 220px;
     -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 10%, transparent 80%);
     mask-image: radial-gradient(ellipse at 50% 30%, #000 10%, transparent 80%);
@@ -147,7 +147,6 @@ html::before {
 
 @layer components {
 
-    /* Card with corner brackets and a geometric π watermark */
     .apie-card {
         position: relative;
         background: var(--card-bg);
@@ -159,54 +158,30 @@ html::before {
         transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.25s ease;
     }
 
-    .apie-card::before {
+    .apie-card::after {
         content: "";
         position: absolute;
-        inset: -1px;
-        border-radius: inherit;
+        top: 12px;
+        right: 12px;
+        width: 22px;
+        height: 22px;
+        opacity: 0.65;
         pointer-events: none;
-        opacity: 0.55;
-        transition: opacity 0.2s ease;
-        background:
-            linear-gradient(var(--sky), var(--sky)) top left / 14px 2px no-repeat,
-            linear-gradient(var(--sky), var(--sky)) top left / 2px 14px no-repeat,
-            linear-gradient(var(--coral), var(--coral)) bottom right / 14px 2px no-repeat,
-            linear-gradient(var(--coral), var(--coral)) bottom right / 2px 14px no-repeat;
-    }
-
-    .apie-card::after {
-        content: "π";
-        position: absolute;
-        top: 8px;
-        right: 14px;
-        font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
-        font-size: 1.4rem;
-        line-height: 1;
-        font-weight: 700;
-        pointer-events: none;
-        opacity: 0.14;
-        transition: opacity 0.2s ease;
-        background: var(--flow);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-    }
-
-    .apie-card:hover {
-        transform: translateY(-1px);
-        border-color: rgba(14, 165, 240, 0.4);
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 32px -14px rgba(14, 165, 240, 0.28);
-    }
-
-    .apie-card:hover::before {
-        opacity: 1;
+        background-repeat: no-repeat;
+        background-size: 16px 16px, 16px 16px;
+        background-image:
+            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF6B73' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 12A10 10 0 0 0 12 2v10z'/%3E%3C/svg%3E"),
+            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237C7CF2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.21 15.89A10 10 0 1 1 8 2.83'/%3E%3C/svg%3E");
+        background-position: 2px 4px, 2px 4px;
+        transition: background-position 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease, filter 0.25s ease;
     }
 
     .apie-card:hover::after {
-        opacity: 0.32;
+        opacity: 1;
+        background-position: 6px 0px, 2px 4px;
+        filter: drop-shadow(0 2px 6px rgba(255, 107, 115, 0.35));
     }
 
-    /* Clean, straight JetBrains Mono system label */
     .apie-label {
         font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 0.72rem;
@@ -221,7 +196,6 @@ html::before {
         color: var(--sky);
     }
 
-    /* Clean Inter tabular KPI numbers */
     .apie-metric {
         font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
         font-variant-numeric: tabular-nums;
@@ -236,7 +210,6 @@ html::before {
         color: transparent;
     }
 
-    /* Primary button with a light sweep on hover */
     .apie-btn {
         position: relative;
         overflow: hidden;
@@ -263,7 +236,6 @@ html::before {
         cursor: not-allowed;
     }
 
-    /* "Live" status dot with a soft ping */
     .apie-live-dot {
         position: relative;
         display: inline-block;
@@ -282,7 +254,6 @@ html::before {
         animation: apie-ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
     }
 
-    /* Loading shimmer */
     .apie-shimmer {
         background: linear-gradient(90deg, var(--shimmer-a) 25%, var(--shimmer-b) 50%, var(--shimmer-a) 75%);
         background-size: 200% 100%;
@@ -340,6 +311,7 @@ button:active:not(:disabled) {
     }
 
     .apie-card,
+    .apie-card::after,
     button {
         transition: none;
     }

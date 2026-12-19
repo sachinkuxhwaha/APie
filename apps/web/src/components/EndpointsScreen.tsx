@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 import {
   Route,
   Bug,
@@ -54,7 +60,9 @@ const METHOD_STYLES: Record<string, string> = {
 const TH =
   "font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-600 dark:text-slate-300";
 
-export function EndpointsScreen({
+const METHODS = ["ALL", "GET", "POST", "PUT", "DELETE"] as const;
+
+export const EndpointsScreen = React.memo(function EndpointsScreen({
   projectId,
   endpoints,
   errorGroups,
@@ -81,6 +89,7 @@ export function EndpointsScreen({
   const [copiedCurl, setCopiedCurl] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -92,26 +101,34 @@ export function EndpointsScreen({
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
   }, []);
 
-  const handleExplainError = async (fingerprint: string) => {
-    if (explanations[fingerprint]) return;
-    setLoadingFingerprint(fingerprint);
-    try {
-      const res = await explainErrorGroup(projectId, fingerprint);
-      if (res.explanation) {
-        setExplanations((prev) => ({
-          ...prev,
-          [fingerprint]: res.explanation,
-        }));
+  const handleExplainError = useCallback(
+    async (fingerprint: string) => {
+      if (explanations[fingerprint] || loadingFingerprint === fingerprint) {
+        return;
       }
-    } catch (err) {
-      console.error("Failed to explain error:", err);
-    } finally {
-      setLoadingFingerprint(null);
-    }
-  };
+      setLoadingFingerprint(fingerprint);
+      try {
+        const res = await explainErrorGroup(projectId, fingerprint);
+        if (res.explanation) {
+          setExplanations((prev) => ({
+            ...prev,
+            [fingerprint]: res.explanation,
+          }));
+        }
+      } catch (err) {
+        console.error("Failed to explain error:", err);
+      } finally {
+        setLoadingFingerprint((prev) => (prev === fingerprint ? null : prev));
+      }
+    },
+    [explanations, loadingFingerprint, projectId],
+  );
 
   const uniqueRoutes = useMemo(
     () => Array.from(new Set(endpoints.map((ep) => ep.normalizedRoute))),
@@ -142,6 +159,7 @@ export function EndpointsScreen({
   }, [recentLogs]);
 
   const filteredLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return recentLogs.filter((log) => {
       if (selectedRoute !== "ALL" && log.normalizedRoute !== selectedRoute) {
         return false;
@@ -149,8 +167,7 @@ export function EndpointsScreen({
       if (minLatency > 0 && log.responseTime < minLatency) {
         return false;
       }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+      if (q) {
         const haystack =
           `${log.method} ${log.rawPath} ${log.normalizedRoute} ${log.release} ${log.statusCode}`.toLowerCase();
         if (!haystack.includes(q)) return false;
@@ -206,25 +223,41 @@ export function EndpointsScreen({
     return buckets;
   }, [filteredLogs]);
 
-  const maxBucketTotal = Math.max(...histogramBuckets.map((b) => b.total), 1);
-  const maxP95 = Math.max(...endpoints.map((e) => e.p95), 1);
+  const maxBucketTotal = useMemo(
+    () => Math.max(...histogramBuckets.map((b) => b.total), 1),
+    [histogramBuckets],
+  );
+  const maxP95 = useMemo(
+    () => Math.max(...endpoints.map((e) => e.p95), 1),
+    [endpoints],
+  );
 
-  const buildCurlCommand = (log: RequestLog) =>
-    `curl -i -X ${log.method} "http://localhost:3001${log.rawPath}" \\\n  -H "Content-Type: application/json" \\\n  -H "x-release: ${log.release}"`;
+  const buildCurlCommand = useCallback(
+    (log: RequestLog) =>
+      `curl -i -X ${log.method} "http://localhost:3001${log.rawPath}" \\\n  -H "Content-Type: application/json" \\\n  -H "x-release: ${log.release}"`,
+    [],
+  );
 
-  const handleCopyCurl = (log: RequestLog) => {
-    navigator.clipboard.writeText(buildCurlCommand(log));
-    setCopiedCurl(true);
-    setTimeout(() => setCopiedCurl(false), 1800);
-  };
+  const handleCopyCurl = useCallback(
+    (log: RequestLog) => {
+      navigator.clipboard?.writeText(buildCurlCommand(log));
+      setCopiedCurl(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedCurl(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    },
+    [buildCurlCommand],
+  );
 
-  const resetAllFilters = () => {
+  const resetAllFilters = useCallback(() => {
     onMethodFilterChange("ALL");
     onStatusFilterChange("ALL");
     setSelectedRoute("ALL");
     setMinLatency(0);
     setSearchQuery("");
-  };
+  }, [onMethodFilterChange, onStatusFilterChange]);
 
   const hasActiveFilters =
     methodFilter !== "ALL" ||
@@ -235,20 +268,19 @@ export function EndpointsScreen({
 
   return (
     <div className="space-y-6">
-      {/* Top Row: Normalized Endpoints + Error Groups */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 apie-card overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 pr-12">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/60 dark:border-sky-500/30 flex items-center justify-center">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+        <div className="lg:col-span-7 apie-card overflow-hidden min-w-0">
+          <div className="px-4 sm:px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 pr-11 sm:pr-12">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/60 dark:border-sky-500/30 flex items-center justify-center shrink-0">
                 <Route className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                   Normalized Endpoints
                 </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Click any route to filter telemetry • Dynamic IDs collapsed to{" "}
+                <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                  Click a route to filter • IDs collapsed to{" "}
                   <code className="text-slate-800 dark:text-slate-200">
                     :id
                   </code>
@@ -261,14 +293,16 @@ export function EndpointsScreen({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[460px] text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60">
-                  <th className={`py-3 px-5 ${TH}`}>Endpoint</th>
+                  <th className={`py-3 px-4 sm:px-5 ${TH}`}>Endpoint</th>
                   <th className={`py-3 px-3 text-right ${TH}`}>Reqs</th>
                   <th className={`py-3 px-3 text-right ${TH}`}>P50</th>
                   <th className={`py-3 px-3 text-right ${TH}`}>P95 / Tail</th>
-                  <th className={`py-3 px-5 text-right ${TH}`}>Error %</th>
+                  <th className={`py-3 px-4 sm:px-5 text-right ${TH}`}>
+                    Error %
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/80 text-sm">
@@ -291,32 +325,32 @@ export function EndpointsScreen({
                           : "hover:bg-sky-50/40 dark:hover:bg-slate-800/50"
                       }`}
                     >
-                      <td className="py-3.5 px-5">
-                        <div className="flex items-center gap-2">
+                      <td className="py-3 px-4 sm:px-5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${
+                            className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
                               METHOD_STYLES[ep.method] ||
                               "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
                             }`}
                           >
                             {ep.method}
                           </span>
-                          <span className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+                          <span className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100 truncate max-w-[14rem] sm:max-w-none">
                             {ep.normalizedRoute}
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs text-slate-700 dark:text-slate-300">
+                      <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 dark:text-slate-300">
                         {ep.totalRequests}
                       </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs text-slate-700 dark:text-slate-300">
+                      <td className="py-3 px-3 text-right font-mono text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {ep.p50}ms
                       </td>
-                      <td className="py-3.5 px-3">
+                      <td className="py-3 px-3">
                         <div className="flex items-center justify-end gap-2.5">
                           <div
                             title={`P50: ${ep.p50}ms | Tail delta: ${Math.max(0, ep.p95 - ep.p50)}ms`}
-                            className="hidden sm:flex w-16 h-2 rounded-sm bg-slate-200/80 dark:bg-slate-800 overflow-hidden"
+                            className="hidden sm:flex w-16 h-2 rounded-sm bg-slate-200/80 dark:bg-slate-800 overflow-hidden shrink-0"
                           >
                             <div
                               style={{ width: `${p50Share}%` }}
@@ -331,15 +365,15 @@ export function EndpointsScreen({
                           </div>
                           <span
                             style={{
-                              minWidth: `${maxP95 >= 1000 ? "3.8rem" : "3.2rem"}`,
+                              minWidth: maxP95 >= 1000 ? "3.8rem" : "3.2rem",
                             }}
-                            className="font-mono text-xs font-semibold text-right text-slate-900 dark:text-slate-100"
+                            className="font-mono text-xs font-semibold text-right text-slate-900 dark:text-slate-100 whitespace-nowrap"
                           >
                             {ep.p95}ms
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-5 text-right">
+                      <td className="py-3 px-4 sm:px-5 text-right">
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-xs font-semibold ${
                             ep.errorRate > 0
@@ -368,18 +402,17 @@ export function EndpointsScreen({
           </div>
         </div>
 
-        {/* Fingerprinted Error Groups + AI Root-Cause Diagnosis */}
-        <div className="lg:col-span-5 apie-card p-6 flex flex-col">
+        <div className="lg:col-span-5 apie-card p-4 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center justify-between gap-3 mb-4 pr-6">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-500/30 flex items-center justify-center">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-500/30 flex items-center justify-center shrink-0">
                 <Bug className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                   Fingerprinted Error Groups
                 </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
+                <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
                   Identical stack traces grouped by hash
                 </p>
               </div>
@@ -397,7 +430,7 @@ export function EndpointsScreen({
               return (
                 <div
                   key={group.fingerprint}
-                  className="rounded-xl border border-rose-200/90 dark:border-rose-500/35 bg-rose-50/40 dark:bg-rose-500/10 p-4 space-y-3"
+                  className="rounded-xl border border-rose-200/90 dark:border-rose-500/35 bg-rose-50/40 dark:bg-rose-500/10 p-3.5 sm:p-4 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -405,11 +438,11 @@ export function EndpointsScreen({
                         <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 font-semibold">
                           #{group.fingerprint}
                         </span>
-                        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 break-all">
                           {group.method} {group.normalizedRoute}
                         </span>
                       </div>
-                      <p className="text-xs font-medium text-rose-950 dark:text-rose-200 mt-1.5">
+                      <p className="text-xs font-medium text-rose-950 dark:text-rose-200 mt-1.5 break-words">
                         {group.errorMessage}
                       </p>
                     </div>
@@ -454,7 +487,7 @@ export function EndpointsScreen({
                   ) : (
                     <div className="bg-white dark:bg-slate-900/95 rounded-xl border border-violet-200/90 dark:border-violet-500/35 p-3.5 space-y-2.5 shadow-sm">
                       <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
-                        <Sparkles className="w-3.5 h-3.5" />
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
                         AI root-cause diagnosis
                       </div>
                       <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
@@ -491,12 +524,10 @@ export function EndpointsScreen({
         </div>
       </div>
 
-      {/* Bottom: Faceted Log Explorer + Traffic Histogram */}
       <div className="apie-card overflow-visible">
         <div className="grid grid-cols-1 lg:grid-cols-12">
-          {/* Left Collapsible Faceted Controls Sidebar */}
           {showFilters && (
-            <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/45 p-4 space-y-5 rounded-t-2xl lg:rounded-tr-none lg:rounded-l-2xl">
+            <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/45 p-4 space-y-5 rounded-t-2xl lg:rounded-tr-none lg:rounded-l-2xl min-w-0">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-sky-500" />
@@ -513,10 +544,9 @@ export function EndpointsScreen({
                 )}
               </div>
 
-              {/* Facet 1: Level */}
               <div className="space-y-2">
                 <div className="apie-label">Level</div>
-                <div className="space-y-1">
+                <div className="grid grid-cols-3 lg:grid-cols-1 gap-1.5 lg:gap-1">
                   {[
                     {
                       key: "2xx",
@@ -554,14 +584,18 @@ export function EndpointsScreen({
                             : "border-transparent hover:bg-white/80 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300"
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <span className={`w-2 h-2 rounded-xs ${lvl.dot}`} />
-                          <span>{lvl.label}</span>
+                        <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-xs shrink-0 ${lvl.dot}`}
+                          />
+                          <span className="hidden sm:inline truncate">
+                            {lvl.label}
+                          </span>
                           <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                             {lvl.code}
                           </span>
                         </span>
-                        <span className="font-mono text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                        <span className="font-mono text-[11px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
                           {lvl.count}
                         </span>
                       </button>
@@ -570,30 +604,26 @@ export function EndpointsScreen({
                 </div>
               </div>
 
-              {/* Facet 2: Method */}
               <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
                 <div className="apie-label">Method</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {(["ALL", "GET", "POST", "PUT", "DELETE"] as const).map(
-                    (m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => onMethodFilterChange(m)}
-                        className={`font-mono text-[11px] px-2 py-1 rounded-md border ${
-                          methodFilter === m
-                            ? "bg-sky-50 dark:bg-sky-500/20 border-sky-300 dark:border-sky-500/50 text-sky-700 dark:text-sky-300 font-semibold"
-                            : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300"
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ),
-                  )}
+                  {METHODS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onMethodFilterChange(m)}
+                      className={`font-mono text-[11px] px-2 py-1 rounded-md border ${
+                        methodFilter === m
+                          ? "bg-sky-50 dark:bg-sky-500/20 border-sky-300 dark:border-sky-500/50 text-sky-700 dark:text-sky-300 font-semibold"
+                          : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Facet 3: Latency Slider */}
               <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
                 <div className="flex items-center justify-between">
                   <span className="apie-label">Latency</span>
@@ -617,7 +647,6 @@ export function EndpointsScreen({
                 </div>
               </div>
 
-              {/* Facet 4: Custom Pathname Dropdown */}
               <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
                 <div className="apie-label">Pathname</div>
                 <CustomSelect
@@ -631,14 +660,13 @@ export function EndpointsScreen({
             </aside>
           )}
 
-          {/* Right Main Explorer Column */}
           <div
             className={`${
               showFilters ? "lg:col-span-9" : "lg:col-span-12"
-            } flex flex-col`}
+            } flex flex-col min-w-0`}
           >
-            <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 space-y-3">
-              <div className="relative flex items-center">
+            <div className="p-3.5 sm:p-4 border-b border-slate-200/80 dark:border-slate-800 space-y-3">
+              <div className="relative flex items-center pr-8 sm:pr-9">
                 <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3.5 pointer-events-none" />
                 <input
                   ref={searchInputRef}
@@ -646,15 +674,15 @@ export function EndpointsScreen({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search requests by path, status, method, or release..."
-                  className="w-full text-xs font-mono bg-slate-50/90 dark:bg-slate-900/85 border border-slate-300 dark:border-slate-700 rounded-xl pl-9 pr-14 py-2.5 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400"
+                  className="w-full text-xs font-mono bg-slate-50/90 dark:bg-slate-900/85 border border-slate-300 dark:border-slate-700 rounded-xl pl-9 pr-3 sm:pr-14 py-2.5 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400"
                 />
-                <kbd className="hidden sm:inline-block absolute right-3 font-mono text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                <kbd className="hidden sm:inline-block absolute right-12 font-mono text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300">
                   ⌘K
                 </kbd>
               </div>
 
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-3">
+              <div className="flex items-center justify-between gap-2 sm:gap-3 flex-wrap">
+                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                   <button
                     type="button"
                     onClick={() => setShowFilters((v) => !v)}
@@ -673,7 +701,7 @@ export function EndpointsScreen({
                     )}
                   </button>
                   <span className="font-mono text-xs text-slate-600 dark:text-slate-300">
-                    {filteredLogs.length} of {recentLogs.length} row(s) filtered
+                    {filteredLogs.length} of {recentLogs.length} row(s)
                   </span>
                 </div>
 
@@ -697,9 +725,8 @@ export function EndpointsScreen({
                 )}
               </div>
 
-              {/* Stacked Traffic & Status Histogram */}
               <div className="pt-2">
-                <div className="h-16 flex items-end gap-1 px-1">
+                <div className="h-14 sm:h-16 flex items-end gap-0.5 sm:gap-1 px-0.5 sm:px-1">
                   {histogramBuckets.map((bucket, i) => {
                     const totalHeightPct =
                       bucket.total === 0
@@ -754,17 +781,18 @@ export function EndpointsScreen({
                     );
                   })}
                 </div>
-                <div className="flex justify-between mt-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800 font-mono text-[10px] text-slate-600 dark:text-slate-300">
-                  <span>Older requests</span>
-                  <span>Click any row below to inspect &amp; copy cURL</span>
+                <div className="flex justify-between gap-2 mt-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                  <span>Older</span>
+                  <span className="hidden sm:inline">
+                    Click any row below to inspect &amp; copy cURL
+                  </span>
                   <span>Latest</span>
                 </div>
               </div>
             </div>
 
-            {/* Interactive Telemetry Stream Table */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[520px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60">
                     <th className={`py-2.5 px-4 ${TH}`}>Status</th>
@@ -816,7 +844,7 @@ export function EndpointsScreen({
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-800 dark:text-slate-200">
                           <span
-                            className="inline-block max-w-[16rem] truncate align-bottom"
+                            className="inline-block max-w-[14rem] sm:max-w-[18rem] truncate align-bottom"
                             title={log.rawPath}
                           >
                             {log.rawPath}
@@ -829,7 +857,7 @@ export function EndpointsScreen({
                         </td>
                         <td className="py-2.5 px-4">
                           <div className="flex items-center justify-end gap-2.5">
-                            <div className="hidden sm:block w-14 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div className="hidden sm:block w-14 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden shrink-0">
                               <div
                                 style={{ width: `${latencyShare}%` }}
                                 className={`h-full rounded-full ${
@@ -841,7 +869,7 @@ export function EndpointsScreen({
                                 }`}
                               />
                             </div>
-                            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 w-16 text-right">
+                            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 w-16 text-right whitespace-nowrap">
                               {log.responseTime} ms
                             </span>
                           </div>
@@ -866,7 +894,6 @@ export function EndpointsScreen({
         </div>
       </div>
 
-      {/* Slide-Over Request Trace & cURL Replay Drawer */}
       {inspectedLog && (
         <div
           onClick={() => setInspectedLog(null)}
@@ -874,25 +901,26 @@ export function EndpointsScreen({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-white dark:bg-apie-panel border-l border-slate-200 dark:border-slate-800 h-full p-6 overflow-y-auto shadow-2xl space-y-5"
+            className="w-full max-w-lg bg-white dark:bg-apie-panel border-l border-slate-200 dark:border-slate-800 h-full p-4 sm:p-6 overflow-y-auto shadow-2xl space-y-5"
           >
             <div className="flex items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <span className="apie-label">Request Trace Inspector</span>
-                <h3 className="font-mono text-base font-bold text-slate-900 dark:text-slate-100 mt-1 break-all">
+                <h3 className="font-mono text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 mt-1 break-all">
                   {inspectedLog.method} {inspectedLog.rawPath}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedLog(null)}
-                className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                aria-label="Close trace inspector"
+                className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 p-3">
                 <span className="apie-label block">Status</span>
                 <span
@@ -914,7 +942,7 @@ export function EndpointsScreen({
               </div>
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 p-3">
                 <span className="apie-label block">Normalized Route</span>
-                <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 mt-1 block">
+                <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 mt-1 block break-all">
                   {inspectedLog.normalizedRoute}
                 </span>
               </div>
@@ -931,14 +959,14 @@ export function EndpointsScreen({
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-300">
                   Captured Exception
                 </span>
-                <p className="font-mono text-xs text-rose-950 dark:text-rose-200">
+                <p className="font-mono text-xs text-rose-950 dark:text-rose-200 break-words">
                   {inspectedLog.errorMessage}
                 </p>
               </div>
             )}
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                   <Terminal className="w-3.5 h-3.5 text-sky-500" />
                   Reproduce Locally (cURL)
@@ -970,4 +998,4 @@ export function EndpointsScreen({
       )}
     </div>
   );
-}
+});

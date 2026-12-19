@@ -118,7 +118,6 @@ export interface AiExplanation {
   suggestedFix: string[];
 }
 
-// Token helpers for Dual-Mode (Guest localStorage token vs. Signed-in JWT)
 export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem(AUTH_TOKEN_KEY);
@@ -157,8 +156,6 @@ function buildHeaders(
   }
   return headers;
 }
-
-// --- Auth & Verified Email OTP APIs ---
 
 export async function registerUser(
   name: string,
@@ -253,8 +250,6 @@ export async function deleteMyAccount() {
   return res.json() as Promise<{ success?: boolean; error?: string }>;
 }
 
-// --- Team Management APIs ---
-
 export async function createTeam(name: string) {
   const res = await fetch(`${API_BASE}/teams`, {
     method: "POST",
@@ -325,8 +320,6 @@ export async function removeTeamMember(teamId: string, memberId: string) {
   });
   return res.json() as Promise<{ success?: boolean; error?: string }>;
 }
-
-// --- Scoped Projects & Observability APIs ---
 
 export async function fetchProjects(teamId?: string): Promise<Project[]> {
   const query = new URLSearchParams();

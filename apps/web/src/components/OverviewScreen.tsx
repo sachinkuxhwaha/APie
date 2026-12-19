@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, {
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+  useEffect,
+} from "react";
 import {
   Activity,
   AlertTriangle,
@@ -11,7 +17,6 @@ import {
   Terminal,
   Sparkles,
   Gauge,
-  Heart,
   ExternalLink,
 } from "lucide-react";
 import { OverviewMetrics } from "@/lib/api";
@@ -23,8 +28,7 @@ interface OverviewScreenProps {
   keyPrefix?: string;
 }
 
-/* One KPI tile: icon + label on top, big number below */
-function KpiCard({
+const KpiCard = React.memo(function KpiCard({
   label,
   icon,
   iconTone,
@@ -38,24 +42,24 @@ function KpiCard({
   footer: React.ReactNode;
 }) {
   return (
-    <div className="apie-card p-5">
-      <div className="flex items-center gap-2.5 mb-3">
+    <div className="apie-card p-4 sm:p-5 min-w-0">
+      <div className="flex items-center gap-2.5 mb-3 pr-6">
         <div
-          className={`w-8 h-8 rounded-xl border flex items-center justify-center ${iconTone}`}
+          className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${iconTone}`}
         >
           {icon}
         </div>
-        <span className="apie-label">{label}</span>
+        <span className="apie-label truncate">{label}</span>
       </div>
       {children}
-      <div className="text-xs text-slate-600 dark:text-slate-300 mt-2">
+      <div className="text-xs text-slate-600 dark:text-slate-300 mt-2 min-w-0">
         {footer}
       </div>
     </div>
   );
-}
+});
 
-const SOCIAL_LINKS = [
+export const SOCIAL_LINKS = [
   {
     name: "GitHub",
     href: "https://github.com/sachinkuxhwaha",
@@ -114,15 +118,23 @@ const SOCIAL_LINKS = [
   },
 ];
 
-export function OverviewScreen({
+export const OverviewScreen = React.memo(function OverviewScreen({
   overview,
   releases,
   selectedRelease,
   keyPrefix,
 }: OverviewScreenProps) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const sdkSnippet = `import express from "express";
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const sdkSnippet = useMemo(
+    () => `import express from "express";
 import { apieMiddleware, apieErrorHandler } from "apie-node";
 
 const app = express();
@@ -133,72 +145,79 @@ app.use(apieMiddleware({
 }));
 
 // ... your routes ...
-app.use(apieErrorHandler);`;
+app.use(apieErrorHandler);`,
+    [keyPrefix],
+  );
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(sdkSnippet);
+  const handleCopy = useCallback(() => {
+    navigator.clipboard?.writeText(sdkSnippet);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1800);
+  }, [sdkSnippet]);
 
   const maxLatency = Math.max(overview.latency.p99, 100);
-  const percentileRows = [
-    {
-      label: "P50 (Median)",
-      desc: "Typical user experience",
-      value: overview.latency.p50,
-      barColor: "bg-apie-cyan",
-      badgeBg:
-        "bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30",
-    },
-    {
-      label: "P95 (Tail)",
-      desc: "Slowest 5% of traffic",
-      value: overview.latency.p95,
-      barColor: "bg-apie-violet",
-      badgeBg:
-        "bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/30",
-    },
-    {
-      label: "P99 (Worst)",
-      desc: "Outlier spikes & cold starts",
-      value: overview.latency.p99,
-      barColor: "bg-apie-coral",
-      badgeBg:
-        "bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30",
-    },
-  ];
+  const percentileRows = useMemo(
+    () => [
+      {
+        label: "P50 (Median)",
+        desc: "Typical user experience",
+        value: overview.latency.p50,
+        barColor: "bg-apie-cyan",
+        badgeBg:
+          "bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30",
+      },
+      {
+        label: "P95 (Tail)",
+        desc: "Slowest 5% of traffic",
+        value: overview.latency.p95,
+        barColor: "bg-apie-violet",
+        badgeBg:
+          "bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/30",
+      },
+      {
+        label: "P99 (Worst)",
+        desc: "Outlier spikes & cold starts",
+        value: overview.latency.p99,
+        barColor: "bg-apie-coral",
+        badgeBg:
+          "bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30",
+      },
+    ],
+    [overview.latency.p50, overview.latency.p95, overview.latency.p99],
+  );
 
   const errorHigh = overview.errorRate > 5;
-
-  const latencyPenalty = Math.max(
-    0,
-    Math.round((overview.latency.p95 - 150) / 10),
-  );
-  const errorPenalty = Math.round(overview.errorRate * 4);
-  const healthScore =
-    overview.totalRequests === 0
-      ? 100
-      : Math.max(0, Math.min(100, 100 - latencyPenalty - errorPenalty));
+  const healthScore = useMemo(() => {
+    if (overview.totalRequests === 0) return 100;
+    const latencyPenalty = Math.max(
+      0,
+      Math.round((overview.latency.p95 - 150) / 10),
+    );
+    const errorPenalty = Math.round(overview.errorRate * 4);
+    return Math.max(0, Math.min(100, 100 - latencyPenalty - errorPenalty));
+  }, [overview.totalRequests, overview.latency.p95, overview.errorRate]);
 
   return (
     <div className="space-y-6 pb-2">
-      {/* Top row: 4 KPI tiles */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           label="Requests"
           icon={<Activity className="w-4 h-4" />}
           iconTone="bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-200/60 dark:border-sky-500/30"
           footer={
-            <>
+            <span className="truncate block">
               Scope:{" "}
               <span className="font-mono font-medium text-slate-800 dark:text-slate-100">
                 {selectedRelease === "all" ? "All releases" : selectedRelease}
               </span>
-            </>
+            </span>
           }
         >
-          <div className="apie-metric text-3xl text-slate-900 dark:text-slate-50">
+          <div className="apie-metric text-2xl sm:text-3xl text-slate-900 dark:text-slate-50">
             {overview.totalRequests.toLocaleString()}
           </div>
         </KpiCard>
@@ -217,9 +236,9 @@ app.use(apieErrorHandler);`;
               : "Within healthy error budget"
           }
         >
-          <div className="flex items-baseline gap-2">
+          <div className="flex items-baseline gap-2 flex-wrap">
             <span
-              className={`apie-metric text-3xl ${
+              className={`apie-metric text-2xl sm:text-3xl ${
                 errorHigh
                   ? "text-rose-600 dark:text-rose-400"
                   : "text-slate-900 dark:text-slate-50"
@@ -239,8 +258,8 @@ app.use(apieErrorHandler);`;
           iconTone="bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-200/60 dark:border-violet-500/30"
           footer="95% of requests finish faster than this"
         >
-          <div className="flex items-baseline gap-2">
-            <span className="apie-metric text-3xl text-slate-900 dark:text-slate-50">
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="apie-metric text-2xl sm:text-3xl text-slate-900 dark:text-slate-50">
               {overview.latency.p95}
               <span className="text-base font-medium text-slate-600 dark:text-slate-300 ml-0.5">
                 ms
@@ -257,7 +276,7 @@ app.use(apieErrorHandler);`;
           icon={<GitCommit className="w-4 h-4" />}
           iconTone="bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border-indigo-200/60 dark:border-indigo-500/30"
           footer={
-            <div className="flex items-center gap-1.5 overflow-hidden">
+            <div className="flex items-center gap-1.5 flex-wrap overflow-hidden">
               {releases.slice(0, 3).map((rel) => (
                 <span
                   key={rel}
@@ -274,18 +293,17 @@ app.use(apieErrorHandler);`;
             </div>
           }
         >
-          <div className="apie-metric text-3xl text-slate-900 dark:text-slate-50">
+          <div className="apie-metric text-2xl sm:text-3xl text-slate-900 dark:text-slate-50">
             {releases.length}
           </div>
         </KpiCard>
       </div>
 
-      {/* Bottom split: percentile ladder + SDK quickstart */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 apie-card p-6 flex flex-col justify-between">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+        <div className="lg:col-span-7 apie-card p-5 sm:p-6 flex flex-col justify-between min-w-0">
           <div>
-            <div className="flex items-start justify-between gap-3 mb-6 pr-6">
-              <div>
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-5 sm:mb-6 pr-6">
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Latency Percentile Distribution
                 </h2>
@@ -293,7 +311,7 @@ app.use(apieErrorHandler);`;
                   Tail latency breakdown across normalized endpoints
                 </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
                 <span
                   className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
                     healthScore >= 80
@@ -319,18 +337,18 @@ app.use(apieErrorHandler);`;
                 );
                 return (
                   <div key={row.label} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-between gap-2 text-sm">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`font-mono text-[11px] font-semibold px-2 py-0.5 rounded-md border ${row.badgeBg}`}
+                          className={`font-mono text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${row.badgeBg}`}
                         >
                           {row.label}
                         </span>
-                        <span className="text-xs text-slate-600 dark:text-slate-300 hidden sm:inline">
+                        <span className="text-xs text-slate-600 dark:text-slate-300 hidden sm:inline truncate">
                           {row.desc}
                         </span>
                       </div>
-                      <span className="apie-metric text-sm text-slate-900 dark:text-slate-100">
+                      <span className="apie-metric text-sm text-slate-900 dark:text-slate-100 shrink-0">
                         {row.value} ms
                       </span>
                     </div>
@@ -353,14 +371,13 @@ app.use(apieErrorHandler);`;
           </div>
         </div>
 
-        {/* SDK quickstart */}
-        <div className="lg:col-span-5 apie-card p-6 flex flex-col">
+        <div className="lg:col-span-5 apie-card p-5 sm:p-6 flex flex-col min-w-0">
           <div className="flex items-center justify-between mb-3 pr-6">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/60 dark:border-sky-500/30 flex items-center justify-center">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/60 dark:border-sky-500/30 flex items-center justify-center shrink-0">
                 <Terminal className="w-4 h-4" />
               </div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                 Drop-in Express middleware
               </h2>
             </div>
@@ -383,7 +400,7 @@ app.use(apieErrorHandler);`;
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-slate-700 dark:text-slate-200"
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-slate-700 dark:text-slate-200 shrink-0"
               >
                 {copied ? (
                   <>
@@ -405,33 +422,30 @@ app.use(apieErrorHandler);`;
         </div>
       </div>
 
-      {/* Compact Sticky Footer (Overview Screen Only) */}
-      <footer className="sticky bottom-3 z-10 rounded-xl bg-white/95 dark:bg-apie-panel/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/80 px-4 py-2 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-1.5 text-slate-700 dark:text-sky-100">
-          <span>Made with</span>
-          <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 inline" />
-          <span>by</span>
+      <footer className="sticky bottom-3 z-10 rounded-xl bg-white/95 dark:bg-apie-panel/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/80 px-3 sm:px-4 py-2 shadow-sm flex flex-row items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-1 sm:gap-1.5 text-slate-700 dark:text-sky-100 whitespace-nowrap min-w-0">
+          <span>Made by</span>
           <a
             href="https://sachinkuxhwaha.me"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-mono font-semibold text-slate-900 dark:text-sky-300 hover:text-sky-600 dark:hover:text-sky-200 transition-colors"
+            className="inline-flex items-center gap-1 font-mono font-semibold text-sky-600 dark:text-sky-400 hover:text-slate-900 dark:hover:text-white transition-colors"
           >
-            sachinkuxhwaha.me
-            <ExternalLink className="w-2.5 h-2.5 opacity-80" />
+            Sachin Kushwaha
+            <ExternalLink className="w-2.5 h-2.5 opacity-80 shrink-0" />
           </a>
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="hidden md:inline font-medium text-[11px] text-slate-600 dark:text-sky-100">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <span className="hidden md:inline font-medium text-[11px] text-slate-600 dark:text-sky-100 whitespace-nowrap">
             API observability that&apos;s{" "}
             <span className="font-bold bg-gradient-to-r from-[#FF6B73] via-[#C06CF3] to-[#7C7CF2] dark:from-sky-300 dark:via-cyan-300 dark:to-rose-300 bg-clip-text text-transparent">
               easy
             </span>{" "}
             as pie.
           </span>
-          <div className="flex items-center gap-1.5">
-            {SOCIAL_LINKS.map((item) => (
+          <div className="flex items-center gap-0.5 sm:gap-1.5">
+            {(SOCIAL_LINKS || []).map((item) => (
               <a
                 key={item.name}
                 href={item.href}
@@ -449,4 +463,4 @@ app.use(apieErrorHandler);`;
       </footer>
     </div>
   );
-}
+});

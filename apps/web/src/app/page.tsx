@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, {
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import {
   LayoutDashboard,
   Route,
@@ -18,6 +24,8 @@ import {
   Users,
   Shield,
   Sparkles,
+  Menu,
+  X,
 } from "lucide-react";
 import { ApieLogo } from "@/components/ApieLogo";
 import { ThemeToggle } from "@/components/ThemeProvider";
@@ -52,7 +60,6 @@ import {
 type TabKey = "overview" | "endpoints" | "compare" | "docs";
 
 export default function DashboardPage() {
-  // Dual-Mode Identity & Workspace State
   const [user, setUser] = useState<AuthUser | null>(null);
   const [teams, setTeams] = useState<TeamWorkspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] =
@@ -66,14 +73,12 @@ export default function DashboardPage() {
   );
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
 
-  // Project & Dashboard State
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [selectedRelease, setSelectedRelease] = useState<string>("all");
   const [releases, setReleases] = useState<string[]>([]);
 
-  // Screen data states
   const [overview, setOverview] = useState<OverviewMetrics>({
     totalRequests: 0,
     errorCount: 0,
@@ -88,19 +93,33 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [isLive, setIsLive] = useState(false);
 
-  // New project modal state
   const [showNewModal, setShowNewModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
   const [createdApiKey, setCreatedApiKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
 
-  // Delete project modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dataReqIdRef = useRef(0);
+  const syncingRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setBannerNotice(msg);
-    setTimeout(() => setBannerNotice(null), 4500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setBannerNotice(null);
+      toastTimerRef.current = null;
+    }, 4500);
   }, []);
 
   const refreshSessionAndWorkspaces = useCallback(
@@ -110,31 +129,33 @@ export default function DashboardPage() {
       setTeams(session.teams);
       if (preferredTeamId) {
         setActiveWorkspaceId(preferredTeamId);
-      } else if (
-        activeWorkspaceId !== "personal" &&
-        !session.teams.some((t) => t._id === activeWorkspaceId)
-      ) {
-        // Fallback to personal workspace if user left or was removed from active team
-        setActiveWorkspaceId("personal");
+      } else {
+        setActiveWorkspaceId((prev) =>
+          prev !== "personal" && !session.teams.some((t) => t._id === prev)
+            ? "personal"
+            : prev,
+        );
       }
       return session;
     },
-    [activeWorkspaceId],
+    [],
   );
 
-  // Initial load: check session + handle ?invite=inv_... query param
   useEffect(() => {
+    let active = true;
     const init = async () => {
       const params = new URLSearchParams(window.location.search);
       const inviteFromUrl = params.get("invite");
 
       const session = await refreshSessionAndWorkspaces();
+      if (!active) return;
 
       if (inviteFromUrl) {
         window.history.replaceState({}, "", window.location.pathname);
 
         if (session.user) {
           const joined = await joinTeamByInvite(inviteFromUrl);
+          if (!active) return;
           if (joined.success && joined.teamId) {
             await refreshSessionAndWorkspaces(joined.teamId);
             showToast(`Joined team "${joined.teamName}"!`);
@@ -149,18 +170,18 @@ export default function DashboardPage() {
     };
 
     init();
+    return () => {
+      active = false;
+    };
   }, [refreshSessionAndWorkspaces, showToast]);
 
   const loadProjects = useCallback(async () => {
     const list = await fetchProjects(user ? activeWorkspaceId : undefined);
     setProjects(list);
-    if (list.length > 0) {
-      setSelectedProjectId((prev) =>
-        list.some((p) => p._id === prev) ? prev : list[0]._id,
-      );
-    } else {
-      setSelectedProjectId("");
-    }
+    setSelectedProjectId((prev) => {
+      if (list.length === 0) return "";
+      return list.some((p) => p._id === prev) ? prev : list[0]._id;
+    });
   }, [user, activeWorkspaceId]);
 
   useEffect(() => {
@@ -170,7 +191,9 @@ export default function DashboardPage() {
   const loadDashboardData = useCallback(
     async (silent = false) => {
       if (!selectedProjectId) return;
+      const reqId = ++dataReqIdRef.current;
       if (!silent) setRefreshing(true);
+
       try {
         const [ovRes, epRes] = await Promise.all([
           fetchOverview(selectedProjectId, selectedRelease),
@@ -181,15 +204,21 @@ export default function DashboardPage() {
           }),
         ]);
 
+        if (reqId !== dataReqIdRef.current) return;
+
         if (ovRes.overview) setOverview(ovRes.overview);
         if (ovRes.releases) setReleases(ovRes.releases);
         if (epRes.endpoints) setEndpoints(epRes.endpoints);
         if (epRes.errorGroups) setErrorGroups(epRes.errorGroups);
         if (epRes.recentLogs) setRecentLogs(epRes.recentLogs);
       } catch (err) {
-        console.error("Dashboard load error:", err);
+        if (reqId === dataReqIdRef.current) {
+          console.error("Dashboard load error:", err);
+        }
       } finally {
-        if (!silent) setRefreshing(false);
+        if (!silent && reqId === dataReqIdRef.current) {
+          setRefreshing(false);
+        }
       }
     },
     [selectedProjectId, selectedRelease, methodFilter, statusFilter],
@@ -199,15 +228,21 @@ export default function DashboardPage() {
     loadDashboardData(false);
   }, [loadDashboardData]);
 
-  // Real-time Team & Workspace Synchronization (zero manual page refresh needed)
+  // Prevent overlapping background sync calls and pause when tab is hidden
   useEffect(() => {
     if (!user) return;
 
     const syncWorkspaceState = async () => {
-      await refreshSessionAndWorkspaces();
-      await loadProjects();
-      if (selectedProjectId) {
-        await loadDashboardData(true);
+      if (syncingRef.current || document.visibilityState === "hidden") return;
+      syncingRef.current = true;
+      try {
+        await refreshSessionAndWorkspaces();
+        await loadProjects();
+        if (selectedProjectId) {
+          await loadDashboardData(true);
+        }
+      } finally {
+        syncingRef.current = false;
       }
     };
 
@@ -226,49 +261,53 @@ export default function DashboardPage() {
     loadDashboardData,
   ]);
 
-  // Live auto-refresh every 3 seconds when enabled in Endpoints tab
   useEffect(() => {
     if (!isLive || !selectedProjectId) return;
-    const interval = setInterval(() => loadDashboardData(true), 3000);
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        loadDashboardData(true);
+      }
+    }, 3000);
     return () => clearInterval(interval);
   }, [isLive, selectedProjectId, loadDashboardData]);
 
-  const handleAuthenticated = async (
-    authedUser: AuthUser,
-    migratedCount: number,
-  ) => {
-    setUser(authedUser);
-    const session = await refreshSessionAndWorkspaces("personal");
+  const handleAuthenticated = useCallback(
+    async (authedUser: AuthUser, migratedCount: number) => {
+      setUser(authedUser);
+      const session = await refreshSessionAndWorkspaces("personal");
 
-    if (pendingInviteCode) {
-      const joined = await joinTeamByInvite(pendingInviteCode);
-      setPendingInviteCode(null);
-      if (joined.success && joined.teamId) {
-        await refreshSessionAndWorkspaces(joined.teamId);
-        showToast(`Welcome ${authedUser.name}! Joined "${joined.teamName}".`);
-        return;
+      if (pendingInviteCode) {
+        const joined = await joinTeamByInvite(pendingInviteCode);
+        setPendingInviteCode(null);
+        if (joined.success && joined.teamId) {
+          await refreshSessionAndWorkspaces(joined.teamId);
+          showToast(`Welcome ${authedUser.name}! Joined "${joined.teamName}".`);
+          return;
+        }
       }
-    }
 
-    if (migratedCount > 0) {
-      showToast(
-        `Verified & signed in as ${authedUser.name} • ${migratedCount} sandbox service(s) moved to your cloud.`,
-      );
-    } else if (session.user) {
-      showToast(`Signed in as ${authedUser.name}`);
-    }
-  };
+      if (migratedCount > 0) {
+        showToast(
+          `Verified & signed in as ${authedUser.name} • ${migratedCount} sandbox service(s) moved to your cloud.`,
+        );
+      } else if (session.user) {
+        showToast(`Signed in as ${authedUser.name}`);
+      }
+    },
+    [pendingInviteCode, refreshSessionAndWorkspaces, showToast],
+  );
 
-  const handleSignOut = () => {
+  const handleSignOut = useCallback(() => {
     setAuthToken(null);
     setUser(null);
     setTeams([]);
     setActiveWorkspaceId("personal");
     setSelectedProjectId("");
     showToast("Signed out to local Guest Sandbox mode.");
-  };
+  }, [showToast]);
 
   const handleDeleteMyProfile = async () => {
+    if (deletingAccount) return;
     setDeletingAccount(true);
     try {
       const res = await deleteMyAccount();
@@ -286,45 +325,58 @@ export default function DashboardPage() {
     }
   };
 
-  const handleLeaveTeamFromMenu = async (team: TeamWorkspace) => {
-    const res = await leaveTeam(team._id);
-    if (res.success) {
-      await refreshSessionAndWorkspaces("personal");
-      showToast(`You left "${team.name}".`);
-    } else {
-      showToast(res.error || "Unable to leave team.");
-    }
-  };
+  const handleLeaveTeamFromMenu = useCallback(
+    async (team: TeamWorkspace) => {
+      const res = await leaveTeam(team._id);
+      if (res.success) {
+        await refreshSessionAndWorkspaces("personal");
+        showToast(`You left "${team.name}".`);
+      } else {
+        showToast(res.error || "Unable to leave team.");
+      }
+    },
+    [refreshSessionAndWorkspaces, showToast],
+  );
 
-  const handleDeleteTeamFromMenu = async (team: TeamWorkspace) => {
-    const res = await deleteTeam(team._id);
-    if (res.success) {
-      await refreshSessionAndWorkspaces("personal");
-      showToast(`Deleted team "${team.name}".`);
-    } else {
-      showToast(res.error || "Unable to delete team.");
-    }
-  };
+  const handleDeleteTeamFromMenu = useCallback(
+    async (team: TeamWorkspace) => {
+      const res = await deleteTeam(team._id);
+      if (res.success) {
+        await refreshSessionAndWorkspaces("personal");
+        showToast(`Deleted team "${team.name}".`);
+      } else {
+        showToast(res.error || "Unable to delete team.");
+      }
+    },
+    [refreshSessionAndWorkspaces, showToast],
+  );
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProjectName.trim()) return;
-    const res = await createProject(
-      newProjectName.trim(),
-      user ? activeWorkspaceId : undefined,
-    );
-    if (res.project) {
-      setCreatedApiKey(res.project.apiKey);
-      setNewProjectName("");
-      const updated = await fetchProjects(user ? activeWorkspaceId : undefined);
-      setProjects(updated);
-      setSelectedProjectId(res.project.id);
-      setSelectedRelease("all");
+    if (creatingProject || !newProjectName.trim()) return;
+    setCreatingProject(true);
+    try {
+      const res = await createProject(
+        newProjectName.trim(),
+        user ? activeWorkspaceId : undefined,
+      );
+      if (res.project) {
+        setCreatedApiKey(res.project.apiKey);
+        setNewProjectName("");
+        const updated = await fetchProjects(
+          user ? activeWorkspaceId : undefined,
+        );
+        setProjects(updated);
+        setSelectedProjectId(res.project.id);
+        setSelectedRelease("all");
+      }
+    } finally {
+      setCreatingProject(false);
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!selectedProjectId) return;
+    if (!selectedProjectId || deleting) return;
     setDeleting(true);
     try {
       const res = await deleteProject(selectedProjectId);
@@ -342,14 +394,22 @@ export default function DashboardPage() {
     }
   };
 
-  const activeProject = projects.find((p) => p._id === selectedProjectId);
-  const activeTeam =
-    user && activeWorkspaceId !== "personal"
-      ? teams.find((t) => t._id === activeWorkspaceId) || null
-      : null;
+  const activeProject = useMemo(
+    () => projects.find((p) => p._id === selectedProjectId),
+    [projects, selectedProjectId],
+  );
 
-  const canDeleteActiveProject =
-    activeProject && (activeProject.role || "leader") === "leader";
+  const activeTeam = useMemo(
+    () =>
+      user && activeWorkspaceId !== "personal"
+        ? teams.find((t) => t._id === activeWorkspaceId) || null
+        : null,
+    [user, activeWorkspaceId, teams],
+  );
+
+  const canDeleteActiveProject = Boolean(
+    activeProject && (activeProject.role || "leader") === "leader",
+  );
 
   const workspaceOptions = useMemo(() => {
     if (!user) return [];
@@ -388,116 +448,115 @@ export default function DashboardPage() {
     {
       key: "overview",
       label: "Overview",
-      icon: <LayoutDashboard className="w-4 h-4" />,
+      icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
     },
     {
       key: "endpoints",
       label: "Endpoints & Errors",
-      icon: <Route className="w-4 h-4" />,
+      icon: <Route className="w-4 h-4 shrink-0" />,
     },
     {
       key: "compare",
       label: "Deploy Comparison",
-      icon: <GitCompare className="w-4 h-4" />,
+      icon: <GitCompare className="w-4 h-4 shrink-0" />,
     },
     {
       key: "docs",
       label: "Docs & Guide",
-      icon: <BookOpen className="w-4 h-4" />,
+      icon: <BookOpen className="w-4 h-4 shrink-0" />,
     },
   ];
 
   return (
     <div className="min-h-screen flex flex-col">
-      {/* Top Header Bar */}
-      <header className="sticky top-0 z-20 bg-white/90 dark:bg-apie-panel/90 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800 transition-colors">
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-apie-panel/90 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          {/* Left: Logo + Workspace Switcher + Service Selector */}
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            <ApieLogo />
+            <ApieLogo size="md" className="shrink-0" />
 
-            {user ? (
-              <div className="hidden md:flex items-center gap-1.5">
-                <CustomSelect
-                  value={activeWorkspaceId}
-                  onChange={(val) => {
-                    setActiveWorkspaceId(val);
-                    setSelectedRelease("all");
-                  }}
-                  options={workspaceOptions}
-                  icon={<Users className="w-3.5 h-3.5" />}
-                  className="w-44"
-                />
+            <div className="hidden md:flex items-center gap-3 min-w-0">
+              {user ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <CustomSelect
+                    value={activeWorkspaceId}
+                    onChange={(val) => {
+                      setActiveWorkspaceId(val);
+                      setSelectedRelease("all");
+                    }}
+                    options={workspaceOptions}
+                    icon={<Users className="w-3.5 h-3.5" />}
+                    className="w-44"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTeamModal(true)}
+                    title="Manage Teams & Invite Members"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/15 hover:bg-violet-100 dark:hover:bg-violet-500/25 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-500/30 transition-colors shrink-0"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline">
+                      {activeTeam ? "Invite" : "Teams"}
+                    </span>
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setShowTeamModal(true)}
-                  title="Manage Teams & Invite Members"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/15 hover:bg-violet-100 dark:hover:bg-violet-500/25 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-500/30 transition-colors shrink-0"
+                  onClick={() => setShowAuthModal(true)}
+                  className="hidden lg:inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold px-2.5 py-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-500/30 hover:border-amber-400 transition-colors shrink-0"
                 >
-                  <Users className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">
-                    {activeTeam ? "Invite" : "Teams"}
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowAuthModal(true)}
-                title="Local browser sandbox (24h TTL). Click to sign in for permanent Cloud & Team storage."
-                className="hidden lg:inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold px-2.5 py-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-500/30 hover:border-amber-400 transition-colors shrink-0"
-              >
-                <Sparkles className="w-3 h-3" />
-                Guest Sandbox
-              </button>
-            )}
-
-            {/* Custom Project Selector + Create (+) + Delete (Trash) */}
-            <div className="flex items-center gap-1.5 min-w-0">
-              <CustomSelect
-                value={selectedProjectId}
-                onChange={(val) => {
-                  setSelectedProjectId(val);
-                  setSelectedRelease("all");
-                }}
-                options={projectOptions}
-                placeholder={
-                  activeTeam
-                    ? `No services in ${activeTeam.name}`
-                    : "No services yet"
-                }
-                icon={<FolderKanban className="w-3.5 h-3.5" />}
-                className="w-44 sm:w-56"
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCreatedApiKey(null);
-                  setCopiedKey(false);
-                  setShowNewModal(true);
-                }}
-                title="Create New Service"
-                className="p-2 rounded-xl bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-sky-600 dark:text-sky-400 border border-sky-200/80 dark:border-sky-500/30 transition-colors shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-
-              {canDeleteActiveProject && (
-                <button
-                  type="button"
-                  onClick={() => setShowDeleteModal(true)}
-                  title={`Delete ${activeProject.name}`}
-                  className="p-2 rounded-xl bg-white dark:bg-apie-surface hover:bg-rose-50 dark:hover:bg-rose-500/15 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 border border-slate-200/90 dark:border-slate-700/80 hover:border-rose-200 dark:hover:border-rose-500/40 transition-colors shrink-0"
-                >
-                  <Trash2 className="w-4 h-4" />
+                  <Sparkles className="w-3 h-3" />
+                  Guest Sandbox
                 </button>
               )}
+
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CustomSelect
+                  value={selectedProjectId}
+                  onChange={(val) => {
+                    setSelectedProjectId(val);
+                    setSelectedRelease("all");
+                  }}
+                  options={projectOptions}
+                  placeholder={
+                    activeTeam
+                      ? `No services in ${activeTeam.name}`
+                      : "No services"
+                  }
+                  icon={<FolderKanban className="w-3.5 h-3.5" />}
+                  className="w-56"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatedApiKey(null);
+                    setCopiedKey(false);
+                    setShowNewModal(true);
+                  }}
+                  title="Create New Service"
+                  aria-label="Create new service"
+                  className="p-2 rounded-xl bg-sky-50 dark:bg-sky-500/15 hover:bg-sky-100 dark:hover:bg-sky-500/25 text-sky-600 dark:text-sky-400 border border-sky-200/80 dark:border-sky-500/30 transition-colors shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+
+                {canDeleteActiveProject && activeProject && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteModal(true)}
+                    title={`Delete ${activeProject.name}`}
+                    aria-label={`Delete ${activeProject.name}`}
+                    className="p-2 rounded-xl bg-white dark:bg-apie-surface hover:bg-rose-50 dark:hover:bg-rose-500/15 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 border border-slate-200/90 dark:border-slate-700/80 hover:border-rose-200 dark:hover:border-rose-500/40 transition-colors shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Right Controls: Release Scope + Refresh + Profile Avatar Menu + Theme */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2 shrink-0">
             {activeTab !== "compare" &&
               activeTab !== "docs" &&
               selectedProjectId && (
@@ -517,7 +576,8 @@ export default function DashboardPage() {
                 type="button"
                 onClick={() => loadDashboardData(false)}
                 title="Refresh telemetry"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-white/95 dark:bg-apie-surface/95 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300/90 dark:border-slate-700/90 text-slate-700 dark:text-slate-200"
+                aria-label="Refresh telemetry"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-white/95 dark:bg-apie-surface/95 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300/90 dark:border-slate-700/90 text-slate-700 dark:text-slate-200 shrink-0"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-sky-500" : ""}`}
@@ -530,9 +590,9 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setShowAuthModal(true)}
-                className="apie-btn inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl"
+                className="apie-btn inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl shrink-0"
               >
-                <Shield className="w-3.5 h-3.5" />
+                <Shield className="w-3.5 h-3.5 shrink-0" />
                 <span>Sign In / Team</span>
               </button>
             ) : (
@@ -540,6 +600,7 @@ export default function DashboardPage() {
                 user={user}
                 teams={teams}
                 activeWorkspaceId={activeWorkspaceId}
+                activeServiceName={activeProject?.name}
                 onSelectWorkspace={(wsId) => {
                   setActiveWorkspaceId(wsId);
                   setSelectedRelease("all");
@@ -547,6 +608,11 @@ export default function DashboardPage() {
                 onOpenTeamModal={() => setShowTeamModal(true)}
                 onLeaveTeam={handleLeaveTeamFromMenu}
                 onDeleteTeam={handleDeleteTeamFromMenu}
+                onDeleteActiveService={
+                  canDeleteActiveProject
+                    ? () => setShowDeleteModal(true)
+                    : undefined
+                }
                 onOpenDeleteAccount={() => setShowDeleteAccountModal(true)}
                 onSignOut={handleSignOut}
               />
@@ -554,11 +620,31 @@ export default function DashboardPage() {
 
             <ThemeToggle />
           </div>
+
+          <div className="flex md:hidden items-center gap-2 shrink-0">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileMenuOpen}
+              className={`p-2 rounded-xl border transition-all ${
+                mobileMenuOpen
+                  ? "bg-apie-soft dark:bg-apie-soft-dark border-violet-300/80 dark:border-violet-500/40 text-violet-700 dark:text-violet-300"
+                  : "bg-white/95 dark:bg-apie-surface/95 border-slate-300/90 dark:border-slate-700/90 text-slate-700 dark:text-slate-200"
+              }`}
+            >
+              {mobileMenuOpen ? (
+                <X className="w-4 h-4" />
+              ) : (
+                <Menu className="w-4 h-4" />
+              )}
+            </button>
+          </div>
         </div>
 
-        {/* Sub-navigation Tabs (3 Core Tabs on Left, Docs & Guide on Right) */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 overflow-x-auto pb-2.5 pt-1">
-          <div className="flex items-center gap-2">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-2 md:gap-4 overflow-x-auto pb-2.5 pt-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {navTabs
               .filter((tab) => tab.key !== "docs")
               .map((tab) => {
@@ -568,7 +654,7 @@ export default function DashboardPage() {
                     key={tab.key}
                     type="button"
                     onClick={() => setActiveTab(tab.key)}
-                    className={`inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl transition-all whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 sm:gap-2 text-xs font-semibold px-3 sm:px-3.5 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${
                       active
                         ? "bg-apie-soft dark:bg-apie-soft-dark text-slate-900 dark:text-white border border-violet-300/80 dark:border-violet-500/40 shadow-xs"
                         : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
@@ -592,14 +678,14 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => setActiveTab("docs")}
-            className={`inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 text-xs font-semibold px-3 sm:px-3.5 py-2 rounded-xl transition-all whitespace-nowrap shrink-0 ${
               activeTab === "docs"
                 ? "bg-apie-soft dark:bg-apie-soft-dark text-slate-900 dark:text-white border border-violet-300/80 dark:border-violet-500/40 shadow-xs"
                 : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
             }`}
           >
             <BookOpen
-              className={`w-4 h-4 ${
+              className={`w-4 h-4 shrink-0 ${
                 activeTab === "docs"
                   ? "text-violet-600 dark:text-violet-400"
                   : "text-sky-600 dark:text-sky-400"
@@ -608,24 +694,179 @@ export default function DashboardPage() {
             Docs &amp; Guide
           </button>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="md:hidden border-t border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-apie-panel/95 backdrop-blur-xl px-4 py-4 space-y-4 shadow-2xl max-h-[calc(100dvh-4rem)] overflow-y-auto">
+            <div className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+              <div className="apie-label">Service</div>
+              <CustomSelect
+                value={selectedProjectId}
+                onChange={(val) => {
+                  setSelectedProjectId(val);
+                  setSelectedRelease("all");
+                }}
+                options={projectOptions}
+                placeholder={
+                  activeTeam
+                    ? `No services in ${activeTeam.name}`
+                    : "No services yet"
+                }
+                icon={<FolderKanban className="w-3.5 h-3.5" />}
+                className="w-full"
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatedApiKey(null);
+                    setCopiedKey(false);
+                    setMobileMenuOpen(false);
+                    setShowNewModal(true);
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-500/30"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  New Service
+                </button>
+
+                {selectedProjectId && activeTab !== "docs" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadDashboardData(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-sky-500" : ""}`}
+                    />
+                    Refresh
+                  </button>
+                )}
+
+                {canDeleteActiveProject && activeProject && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setShowDeleteModal(true);
+                    }}
+                    aria-label={`Delete ${activeProject.name}`}
+                    className="p-2 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-500/30"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {activeTab !== "compare" &&
+                activeTab !== "docs" &&
+                selectedProjectId && (
+                  <CustomSelect
+                    value={selectedRelease}
+                    onChange={setSelectedRelease}
+                    options={releaseOptions}
+                    icon={<Tag className="w-3.5 h-3.5" />}
+                    buttonClassName="font-mono"
+                    className="w-full"
+                  />
+                )}
+            </div>
+
+            <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+              {!user ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setShowAuthModal(true);
+                  }}
+                  className="apie-btn w-full inline-flex items-center justify-center gap-2 text-xs font-semibold py-2.5 rounded-xl"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  Sign In / Create Team
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="apie-label">Workspace</div>
+                  <CustomSelect
+                    value={activeWorkspaceId}
+                    onChange={(val) => {
+                      setActiveWorkspaceId(val);
+                      setSelectedRelease("all");
+                    }}
+                    options={workspaceOptions}
+                    icon={<Users className="w-3.5 h-3.5" />}
+                    className="w-full"
+                  />
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setShowTeamModal(true);
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-xl bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-500/30"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      {activeTeam ? "Manage Team" : "Teams"}
+                    </button>
+                    <ProfileMenu
+                      user={user}
+                      teams={teams}
+                      activeWorkspaceId={activeWorkspaceId}
+                      activeServiceName={activeProject?.name}
+                      onSelectWorkspace={(wsId) => {
+                        setActiveWorkspaceId(wsId);
+                        setSelectedRelease("all");
+                      }}
+                      onOpenTeamModal={() => {
+                        setMobileMenuOpen(false);
+                        setShowTeamModal(true);
+                      }}
+                      onLeaveTeam={handleLeaveTeamFromMenu}
+                      onDeleteTeam={handleDeleteTeamFromMenu}
+                      onDeleteActiveService={
+                        canDeleteActiveProject
+                          ? () => {
+                              setMobileMenuOpen(false);
+                              setShowDeleteModal(true);
+                            }
+                          : undefined
+                      }
+                      onOpenDeleteAccount={() => {
+                        setMobileMenuOpen(false);
+                        setShowDeleteAccountModal(true);
+                      }}
+                      onSignOut={() => {
+                        setMobileMenuOpen(false);
+                        handleSignOut();
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </header>
 
-      {/* Status Toast Banner */}
       {bannerNotice && (
-        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-sky-900 dark:text-sky-100 bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/35 rounded-xl px-4 py-2">
-            <span className="apie-live-dot" />
+        <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 pt-4">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-sky-900 dark:text-sky-100 bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/35 rounded-xl px-4 py-2 break-words">
+            <span className="apie-live-dot shrink-0" />
             {bannerNotice}
           </div>
         </div>
       )}
 
-      {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-7">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-7">
         {activeTab === "docs" ? (
           <DocsScreen keyPrefix={activeProject?.keyPrefix} />
         ) : !selectedProjectId ? (
-          <div className="apie-card p-10 sm:p-12 text-center max-w-lg mx-auto mt-10 space-y-4">
+          <div className="apie-card p-6 sm:p-12 text-center max-w-lg mx-auto mt-6 sm:mt-10 space-y-4">
             <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold px-3 py-1 rounded-full bg-apie-soft dark:bg-apie-soft-dark text-violet-700 dark:text-violet-300 border border-violet-200/70 dark:border-violet-500/30">
               {user
                 ? activeTeam
@@ -721,7 +962,6 @@ export default function DashboardPage() {
         )}
       </main>
 
-      {/* Auth Modal (Verified Email OTP Registration & Sign-In) */}
       <AuthModal
         open={showAuthModal}
         onClose={() => setShowAuthModal(false)}
@@ -729,7 +969,6 @@ export default function DashboardPage() {
         onAuthenticated={handleAuthenticated}
       />
 
-      {/* Team Workspace & Invite Link Modal */}
       {user && (
         <TeamModal
           open={showTeamModal}
@@ -742,16 +981,15 @@ export default function DashboardPage() {
         />
       )}
 
-      {/* Delete My Account Confirmation Modal */}
       {showDeleteAccountModal && user && (
-        <div className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-apie-panel rounded-2xl border border-rose-200 dark:border-rose-500/40 max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-apie-panel rounded-2xl border border-rose-200 dark:border-rose-500/40 max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 break-all">
                   Delete your profile ({user.email})?
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
@@ -785,19 +1023,18 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Create Service Modal */}
       {showNewModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-apie-panel rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-apie-panel rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
                 <KeyRound className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Create Monitored Service
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {activeTeam
                     ? `Shared inside Team "${activeTeam.name}"`
                     : user
@@ -832,9 +1069,10 @@ export default function DashboardPage() {
                   </button>
                   <button
                     type="submit"
-                    className="apie-btn text-xs font-semibold px-4 py-2 rounded-xl"
+                    disabled={creatingProject || !newProjectName.trim()}
+                    className="apie-btn text-xs font-semibold px-4 py-2 rounded-xl disabled:opacity-60"
                   >
-                    Generate API Key
+                    {creatingProject ? "Generating..." : "Generate API Key"}
                   </button>
                 </div>
               </form>
@@ -851,7 +1089,7 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard.writeText(createdApiKey);
+                      navigator.clipboard?.writeText(createdApiKey);
                       setCopiedKey(true);
                     }}
                     className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white shrink-0"
@@ -878,16 +1116,15 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Delete Service Confirmation Modal */}
       {showDeleteModal && activeProject && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-apie-panel rounded-2xl border border-rose-200 dark:border-rose-500/40 max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 dark:bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-apie-panel rounded-2xl border border-rose-200 dark:border-rose-500/40 max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 break-words">
                   Delete &ldquo;{activeProject.name}&rdquo;?
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">

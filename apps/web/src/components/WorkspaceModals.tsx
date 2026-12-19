@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ShieldCheck,
   Users,
@@ -39,7 +39,7 @@ interface AuthModalProps {
   onAuthenticated: (user: AuthUser, migratedCount: number) => void;
 }
 
-export function AuthModal({
+export const AuthModal = React.memo(function AuthModal({
   open,
   onClose,
   pendingInviteCode,
@@ -57,38 +57,48 @@ export function AuthModal({
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setStep("credentials");
     setOtpCode("");
     setDevOtpHint(null);
     setError(null);
     setInfo(null);
-  };
+  }, []);
+
+  if (!open) return null;
 
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setInfo(null);
     setLoading(true);
     try {
       if (mode === "register") {
-        const res = await registerUser(name, email, password);
+        const res = await registerUser(name.trim(), email.trim(), password);
         if (!res.success) {
           setError(res.error || "Registration failed");
           return;
         }
         setDevOtpHint(res.devOtp || null);
         setStep("verify");
-        setInfo(`We sent a 6-digit verification code to ${email}.`);
+        setInfo(`We sent a 6-digit verification code to ${email.trim()}.`);
       } else {
-        const res = await loginUser(email, password);
+        const res = await loginUser(email.trim(), password);
         if (res.needsVerification) {
           setDevOtpHint(res.devOtp || null);
           setStep("verify");
           setInfo(
-            `Your email isn't verified yet. Enter the 6-digit code sent to ${res.email || email}.`,
+            `Your email isn't verified yet. Enter the 6-digit code sent to ${res.email || email.trim()}.`,
           );
           return;
         }
@@ -110,10 +120,11 @@ export function AuthModal({
 
   const handleVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setLoading(true);
     try {
-      const res = await verifyEmailOtp(email, otpCode.trim());
+      const res = await verifyEmailOtp(email.trim(), otpCode.trim());
       if (!res.success || !res.token || !res.user) {
         setError(res.error || "Invalid verification code");
         return;
@@ -130,16 +141,19 @@ export function AuthModal({
   };
 
   const handleResendCode = async () => {
+    if (resending) return;
     setResending(true);
     setError(null);
     try {
-      const res = await resendVerificationOtp(email);
+      const res = await resendVerificationOtp(email.trim());
       if (res.success) {
         setDevOtpHint(res.devOtp || null);
         setInfo("A fresh 6-digit verification code has been sent.");
       } else {
         setError(res.error || "Failed to resend code");
       }
+    } catch {
+      setError("Failed to resend code");
     } finally {
       setResending(false);
     }
@@ -148,23 +162,25 @@ export function AuthModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
     >
       <div
+        role="dialog"
+        aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-apie-panel rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 shadow-2xl space-y-5"
+        className="bg-white dark:bg-apie-panel rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-4 sm:p-6 shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto overscroll-contain"
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/70 dark:border-sky-500/30 flex items-center justify-center">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-200/70 dark:border-sky-500/30 flex items-center justify-center shrink-0">
               {step === "verify" ? (
                 <MailCheck className="w-4 h-4" />
               ) : (
                 <ShieldCheck className="w-4 h-4" />
               )}
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                 {step === "verify"
                   ? "Verify Your Email Address"
                   : mode === "register"
@@ -181,14 +197,15 @@ export function AuthModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Close authentication modal"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {pendingInviteCode && (
-          <div className="rounded-xl bg-violet-50/90 dark:bg-violet-500/15 border border-violet-200 dark:border-violet-500/35 px-3.5 py-2.5 text-xs text-violet-900 dark:text-violet-200">
+          <div className="rounded-xl bg-violet-50/90 dark:bg-violet-500/15 border border-violet-200 dark:border-violet-500/35 px-3.5 py-2.5 text-xs text-violet-900 dark:text-violet-200 break-words">
             Verify your account to accept your team invite (
             <code className="font-mono font-semibold">{pendingInviteCode}</code>
             ).
@@ -299,8 +316,8 @@ export function AuthModal({
             )}
 
             {devOtpHint && (
-              <div className="text-[11px] font-mono text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-xl px-3.5 py-2">
-                Dev Mode (SMTP not configured) — Verification Code:{" "}
+              <div className="text-[11px] font-mono text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-xl px-3.5 py-2 break-all">
+                Dev Mode (SMTP not configured) — Code:{" "}
                 <strong className="tracking-widest">{devOtpHint}</strong>
               </div>
             )}
@@ -318,7 +335,7 @@ export function AuthModal({
                 placeholder="123456"
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                className="w-full text-center font-mono text-lg font-bold tracking-[0.4em] bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:outline-none focus:border-sky-400"
+                className="w-full text-center font-mono text-lg font-bold tracking-[0.35em] sm:tracking-[0.4em] bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:outline-none focus:border-sky-400"
               />
             </div>
 
@@ -337,7 +354,7 @@ export function AuthModal({
               Verify Email &amp; Activate Account
             </button>
 
-            <div className="flex items-center justify-between text-xs pt-1">
+            <div className="flex items-center justify-between gap-2 text-xs pt-1">
               <button
                 type="button"
                 onClick={resetForm}
@@ -359,7 +376,7 @@ export function AuthModal({
       </div>
     </div>
   );
-}
+});
 
 interface TeamModalProps {
   open: boolean;
@@ -369,7 +386,7 @@ interface TeamModalProps {
   onTeamChanged: (selectTeamId?: string) => Promise<void>;
 }
 
-export function TeamModal({
+export const TeamModal = React.memo(function TeamModal({
   open,
   onClose,
   activeTeam,
@@ -381,6 +398,19 @@ export function TeamModal({
   const [busy, setBusy] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -391,14 +421,18 @@ export function TeamModal({
 
   const handleCopyInvite = () => {
     if (!inviteUrl) return;
-    navigator.clipboard.writeText(inviteUrl);
+    navigator.clipboard?.writeText(inviteUrl);
     setCopiedInvite(true);
-    setTimeout(() => setCopiedInvite(false), 1800);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedInvite(false);
+      copyTimerRef.current = null;
+    }, 1800);
   };
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTeamName.trim()) return;
+    if (busy || !newTeamName.trim()) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -410,6 +444,8 @@ export function TeamModal({
       } else {
         setFeedback(res.error || "Could not create team");
       }
+    } catch {
+      setFeedback("Network error while creating team");
     } finally {
       setBusy(false);
     }
@@ -417,7 +453,7 @@ export function TeamModal({
 
   const handleJoinTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!joinCode.trim()) return;
+    if (busy || !joinCode.trim()) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -429,25 +465,29 @@ export function TeamModal({
       } else {
         setFeedback(res.error || "Invalid invite code");
       }
+    } catch {
+      setFeedback("Network error while joining team");
     } finally {
       setBusy(false);
     }
   };
 
   const handleRotateInvite = async () => {
-    if (!activeTeam) return;
+    if (!activeTeam || busy) return;
     setBusy(true);
     try {
       await rotateTeamInvite(activeTeam._id);
       await onTeamChanged(activeTeam._id);
       setFeedback("Generated a fresh invite link.");
+    } catch {
+      setFeedback("Failed to reset invite link.");
     } finally {
       setBusy(false);
     }
   };
 
   const handleRemoveMember = async (memberId: string, memberName: string) => {
-    if (!activeTeam) return;
+    if (!activeTeam || busy) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -458,13 +498,15 @@ export function TeamModal({
       } else {
         setFeedback(res.error || "Failed to remove member");
       }
+    } catch {
+      setFeedback("Failed to remove member.");
     } finally {
       setBusy(false);
     }
   };
 
   const handleLeaveCurrentTeam = async () => {
-    if (!activeTeam) return;
+    if (!activeTeam || busy) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -475,13 +517,15 @@ export function TeamModal({
       } else {
         setFeedback(res.error || "Failed to leave team");
       }
+    } catch {
+      setFeedback("Failed to leave team.");
     } finally {
       setBusy(false);
     }
   };
 
   const handleDeleteCurrentTeam = async () => {
-    if (!activeTeam) return;
+    if (!activeTeam || busy) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -492,6 +536,8 @@ export function TeamModal({
       } else {
         setFeedback(res.error || "Failed to delete team");
       }
+    } catch {
+      setFeedback("Failed to delete team.");
     } finally {
       setBusy(false);
     }
@@ -500,19 +546,21 @@ export function TeamModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/45 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
     >
       <div
+        role="dialog"
+        aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-apie-panel rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
+        className="bg-white dark:bg-apie-panel rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-4 sm:p-6 shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto overscroll-contain"
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-200/70 dark:border-violet-500/30 flex items-center justify-center">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-200/70 dark:border-violet-500/30 flex items-center justify-center shrink-0">
               <Users className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                 {activeTeam
                   ? `${activeTeam.name} — Team Workspace`
                   : "Team Workspaces & Invites"}
@@ -525,19 +573,19 @@ export function TeamModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Close team modal"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Active Team Details, Invite Link & Member Management */}
         {activeTeam && (
-          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-900/75 border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-900/75 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-4">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="apie-label flex items-center gap-1.5">
-                  <Link2 className="w-3.5 h-3.5 text-sky-500" />
+                  <Link2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                   Team Invite Link
                 </span>
                 {activeTeam.myRole === "leader" && (
@@ -545,7 +593,7 @@ export function TeamModal({
                     type="button"
                     disabled={busy}
                     onClick={handleRotateInvite}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 disabled:opacity-50"
                   >
                     <RefreshCw className="w-3 h-3" />
                     Reset link
@@ -553,17 +601,17 @@ export function TeamModal({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <input
                   type="text"
                   readOnly
                   value={inviteUrl}
-                  className="flex-1 text-[11px] font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200"
+                  className="flex-1 min-w-0 text-[11px] font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-slate-200"
                 />
                 <button
                   type="button"
                   onClick={handleCopyInvite}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white shrink-0"
                 >
                   {copiedInvite ? (
                     <>
@@ -580,12 +628,11 @@ export function TeamModal({
               </div>
             </div>
 
-            {/* Member List with Remove Member option for Leader */}
             <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
               <span className="apie-label">
                 Members ({activeTeam.members.length})
               </span>
-              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+              <div className="space-y-1.5 max-h-44 overflow-y-auto overscroll-contain">
                 {activeTeam.members.map((m) => (
                   <div
                     key={m.userId}
@@ -599,7 +646,7 @@ export function TeamModal({
                         {m.email}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                       {m.role === "leader" ? (
                         <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
                           <Crown className="w-3 h-3" />
@@ -618,10 +665,11 @@ export function TeamModal({
                             disabled={busy}
                             onClick={() => handleRemoveMember(m.userId, m.name)}
                             title={`Remove ${m.name} from team`}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors"
+                            aria-label={`Remove ${m.name} from team`}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remove</span>
+                            <span className="hidden sm:inline">Remove</span>
                           </button>
                         )}
                     </div>
@@ -630,14 +678,13 @@ export function TeamModal({
               </div>
             </div>
 
-            {/* Leave Team (Member) or Delete Team (Leader) */}
             <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
               {activeTeam.myRole === "member" ? (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleLeaveCurrentTeam}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:bg-amber-100"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 hover:bg-amber-100 disabled:opacity-50"
                 >
                   <DoorOpen className="w-3.5 h-3.5" />
                   Leave Team
@@ -647,7 +694,7 @@ export function TeamModal({
                   type="button"
                   disabled={busy}
                   onClick={handleDeleteCurrentTeam}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-100"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-100 disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Delete Team &amp; Services
@@ -657,14 +704,13 @@ export function TeamModal({
           </div>
         )}
 
-        {/* Create New Team + Join Existing Team */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
           <form
             onSubmit={handleCreateTeam}
             className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5"
           >
             <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-violet-500" />
+              <Users className="w-3.5 h-3.5 text-violet-500 shrink-0" />
               Create New Team
             </div>
             <input
@@ -688,7 +734,7 @@ export function TeamModal({
             className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5"
           >
             <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <UserPlus className="w-3.5 h-3.5 text-sky-500" />
+              <UserPlus className="w-3.5 h-3.5 text-sky-500 shrink-0" />
               Join via Invite Link
             </div>
             <input
@@ -709,11 +755,11 @@ export function TeamModal({
         </div>
 
         {feedback && (
-          <div className="text-xs font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 rounded-xl px-3.5 py-2">
+          <div className="text-xs font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 rounded-xl px-3.5 py-2 break-words">
             {feedback}
           </div>
         )}
       </div>
     </div>
   );
-}
+});
