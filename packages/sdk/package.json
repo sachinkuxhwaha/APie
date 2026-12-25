@@ -1,6 +1,6 @@
 {
   "name": "apie-node",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lightweight API observability and deploy-regression SDK for Express (<0.01ms overhead)",
   "type": "module",
   "main": "src/index.js",
